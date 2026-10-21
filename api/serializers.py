@@ -60,6 +60,7 @@ class UserSerializer(serializers.ModelSerializer):
 
 class VendorSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
+    address = serializers.SerializerMethodField()
 
     class Meta:
         model = VendorModel
@@ -67,6 +68,7 @@ class VendorSerializer(serializers.ModelSerializer):
             "id",
             "store_name",
             "slug",
+            "address",
             "description",
             "email",
             "country",
@@ -78,6 +80,11 @@ class VendorSerializer(serializers.ModelSerializer):
             "is_verified",
             "user",
         ]
+
+    def get_address(self, obj):
+        if obj.user and hasattr(obj.user, "profile"):
+            return obj.user.profile.address
+        return ""
 
 
 class PublicVendorSerializer(VendorSerializer):
@@ -142,6 +149,7 @@ class ServiceSerializer(serializers.ModelSerializer):
             "id",
             "sid",
             "title",
+
             "slug",
             "description",
             "price",

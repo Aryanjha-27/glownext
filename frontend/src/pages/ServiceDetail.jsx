@@ -16,6 +16,7 @@ export default function ServiceDetail() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [reviews, setReviews] = useState([]);
+  const [failedImage, setFailedImage] = useState(null);
 
   const fetchService = async () => {
     setIsLoading(true);
@@ -41,6 +42,17 @@ export default function ServiceDetail() {
   if (!service) return null;
 
   const thumb = imageUrl(service.thumbnail);
+  const hasImage = thumb && failedImage !== thumb;
+  const vendorAddress = [
+    service.vendor?.address,
+    service.vendor?.user?.profile?.address,
+    service.vendor?.city,
+    service.vendor?.country,
+  ]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .filter((part, index, parts) => parts.indexOf(part) === index)
+    .join(", ");
 
   return (
     <div className="gn-container py-12">
@@ -49,15 +61,16 @@ export default function ServiceDetail() {
       </Link>
 
       <div className="mt-6 grid gap-10 lg:grid-cols-2">
-        <div className="relative overflow-hidden rounded-3xl border border-border bg-secondary">
-          {thumb ? (
+        <div className="relative aspect-[4/3] overflow-hidden rounded-3xl border border-border">
+          {hasImage ? (
             <img
               src={thumb}
               alt={service.title}
-              className="aspect-[4/3] w-full object-cover"
+              onError={() => setFailedImage(thumb)}
+              className="absolute inset-0 h-full w-full object-cover"
             />
           ) : (
-            <div className="grid aspect-[4/3] w-full place-items-center text-muted-foreground">
+            <div className="absolute inset-0 grid place-items-center bg-secondary text-muted-foreground">
               <i className="fa-regular fa-image text-5xl" />
             </div>
           )}
@@ -82,6 +95,12 @@ export default function ServiceDetail() {
                 {service.vendor_name ?? "Salon Studio"}
               </Link>
             </p>
+            {vendorAddress ? (
+              <p className="mt-2 flex items-start gap-2 text-sm text-muted-foreground">
+                <i className="fa-solid fa-location-dot mt-0.5 text-primary" aria-hidden="true" />
+                <span>{vendorAddress}</span>
+              </p>
+            ) : null}
 
             <div className="mt-6 flex items-baseline gap-3">
               <span className="font-display text-4xl text-foreground">

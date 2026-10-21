@@ -1,5 +1,5 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { apiClient } from "@/api/apiClient";
 
@@ -26,8 +26,29 @@ export default function VendorLayout({ children }) {
   const navigate = useNavigate();
   const { logout, user, setUser } = useAuth();
   const [showNotifications, setShowNotifications] = useState(false);
+  const notificationMenuRef = useRef(null);
   const notifications = Array.isArray(user?.notifications) ? user.notifications : [];
   const unreadCount = notifications.filter((notification) => !notification.read).length;
+
+  useEffect(() => {
+    if (!showNotifications) return undefined;
+
+    const handlePointerDown = (event) => {
+      if (!notificationMenuRef.current?.contains(event.target)) {
+        setShowNotifications(false);
+      }
+    };
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") setShowNotifications(false);
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [showNotifications]);
 
   const markNotificationRead = async (notificationId) => {
     if (!notificationId) return;
@@ -108,12 +129,13 @@ export default function VendorLayout({ children }) {
           </nav>
 
           <div className="flex items-center gap-2">
-            <div className="relative">
+            <div className="relative" ref={notificationMenuRef}>
               <button
                 type="button"
                 onClick={handleToggleNotifications}
                 className="relative inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-muted text-foreground transition hover:bg-muted/80"
                 aria-label="Toggle notifications"
+                aria-expanded={showNotifications}
               >
                 <BellIcon className="h-4 w-4" />
                 {unreadCount > 0 ? (

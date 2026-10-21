@@ -34,6 +34,36 @@ function AuthProvider({ children }) {
     window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, []);
+
+  const currentUserId = user?.id;
+  useEffect(() => {
+    if (!currentUserId) return undefined;
+
+    let active = true;
+    const refreshNotifications = async () => {
+      try {
+        const notifications = await authApi.getNotifications();
+        if (!active || !Array.isArray(notifications)) return;
+        setUser((currentUser) =>
+          currentUser?.id === currentUserId
+            ? { ...currentUser, notifications }
+            : currentUser,
+        );
+      } catch (error) {
+        if (active) console.error("Failed to refresh notifications", error);
+      }
+    };
+
+    void refreshNotifications();
+    const intervalId = window.setInterval(refreshNotifications, 30000);
+    window.addEventListener("focus", refreshNotifications);
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", refreshNotifications);
+    };
+  }, [currentUserId]);
+
   const value = useMemo(
     () => ({
       user,

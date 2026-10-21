@@ -6,6 +6,9 @@ import { RatingStars } from "./RatingStars";
 function ServiceCard({ service }) {
   const slug = service.slug ?? service.sid;
   const thumb = imageUrl(service.thumbnail);
+  const vendorAddress = service.vendor?.address
+    || service.vendor?.user?.profile?.address
+    || [service.vendor?.city, service.vendor?.country].filter(Boolean).join(", ");
 
   return (
     <article className="gn-card group overflow-hidden transition duration-300 hover:-translate-y-1 hover:shadow-[var(--shadow-lift)]">
@@ -47,6 +50,11 @@ function ServiceCard({ service }) {
           <Link to={`/services/${slug}`}>{service.title}</Link>
         </h3>
         <p className="mt-1 text-sm text-muted-foreground">by {service.vendor_name ?? "Vendor"} · {service.duration_minutes ?? 60} minutes</p>
+        {vendorAddress && (
+          <p className="mt-1 text-sm text-muted-foreground">
+            {vendorAddress}
+          </p>
+        )}
 
         <div className="mt-4 flex items-baseline gap-2">
           <span className="font-display text-2xl text-foreground">

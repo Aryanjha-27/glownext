@@ -92,6 +92,7 @@ function VendorProfileContent() {
           <label className="gn-label">Email<input type="email" className="gn-input mt-1.5 w-full" value={form.email || ""} onChange={(event) => update("email", event.target.value)} /></label>
           <label className="gn-label">City<input className="gn-input mt-1.5 w-full" value={form.city || ""} onChange={(event) => update("city", event.target.value)} /></label>
         </div>
+        <label className="gn-label">Address<input className="gn-input mt-1.5 w-full" value={form.address || ""} onChange={(event) => update("address", event.target.value)} /></label>
         <label className="gn-label">Country<input className="gn-input mt-1.5 w-full" value={form.country || ""} onChange={(event) => update("country", event.target.value)} /></label>
         <label className="gn-label">Company register certificate<input type="file" accept="image/*,application/pdf,.pdf" required={!form.is_verified} className="gn-input mt-1.5 w-full" onChange={(event) => setVerificationDocument(event.target.files?.[0] ?? null)} /></label>
         <label className="gn-label">Store photo<input type="file" accept="image/*" className="gn-input mt-1.5 w-full" onChange={(event) => setProfileImage(event.target.files?.[0] ?? null)} /></label>

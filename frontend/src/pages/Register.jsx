@@ -5,6 +5,7 @@ import { ErrorMessage } from "@/components/ErrorMessage";
 
 export default function Register() {
   const { register } = useAuth();
+  const mobileRegex = /^(\+977)?[9][6-9]\d{8}$/;
 
   const [form, setForm] = useState({
     full_name: "",
@@ -34,8 +35,15 @@ export default function Register() {
     setClientError("");
     setApiError(null);
 
-    if (!form.full_name.trim() || !form.username.trim() || !form.email.trim() || !form.mobile.trim()) {
-      setClientError("Please fill out all required fields marked with *.");
+    const normalizedMobile = form.mobile.trim();
+
+    if (!form.full_name.trim() || !form.username.trim() || !form.email.trim() || !normalizedMobile) {
+      setClientError("Please fill out correct fields marked with *.");
+      return;
+    }
+
+    if (!mobileRegex.test(normalizedMobile)) {
+      setClientError("Please enter a valid mobile number.");
       return;
     }
 
@@ -162,9 +170,12 @@ export default function Register() {
                   id="mobile"
                   type="tel"
                   required
+                  pattern="^(\\+977)?[9][6-9]\\d{8}$"
+                  inputMode="numeric"
+                  maxLength={13}
                   placeholder="9800000000"
                   value={form.mobile}
-                  onChange={(e) => updateField("mobile", e.target.value)}
+                  onChange={(e) => updateField("mobile", e.target.value.replace(/\s+/g, ""))}
                   className="gn-input mt-1.5 w-full"
                 />
               </div>

@@ -2,6 +2,15 @@ from django.contrib import admin
 from django.utils import timezone
 from vendor import models as vendor_models
 class DisputeAdmin(admin.ModelAdmin):
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        extra_context = {
+            **(extra_context or {}),
+            "show_save_and_add_another": False,
+            "show_save_and_continue": False,
+        }
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
     list_display = (
         "did",
         "customer",
@@ -109,6 +118,14 @@ class DisputeAdmin(admin.ModelAdmin):
 
 class VendorAdmin(admin.ModelAdmin):
 
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        extra_context = {
+            **(extra_context or {}),
+            "show_save_and_add_another": False,
+            "show_save_and_continue": False,
+        }
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
     list_display = (
         "store_name",
         "email",
@@ -137,7 +154,6 @@ class VendorAdmin(admin.ModelAdmin):
         "country",
         "city",
         "verification_status",
-        "is_verified",
         "date",
     )
 
@@ -193,6 +209,15 @@ class VendorAdmin(admin.ModelAdmin):
 
 
 class PayoutAdmin(admin.ModelAdmin):
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        extra_context = {
+            **(extra_context or {}),
+            "show_save_and_add_another": False,
+            "show_save_and_continue": False,
+        }
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
     list_display = (
         "pid",
         "vendor",

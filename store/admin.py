@@ -31,6 +31,15 @@ class CategoryAdmin(admin.ModelAdmin):
 
 
 class ServiceAdmin(admin.ModelAdmin):
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        extra_context = {
+            **(extra_context or {}),
+            "show_save_and_add_another": False,
+            "show_save_and_continue": False,
+        }
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
     list_display = (
         "title",
         "vendor",
@@ -66,6 +75,14 @@ class ServiceAdmin(admin.ModelAdmin):
 
 class BookingAdmin(admin.ModelAdmin):
 
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        extra_context = {
+            **(extra_context or {}),
+            "show_save_and_add_another": False,
+            "show_save_and_continue": False,
+        }
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
     list_display = (
         "bid",
         "customer",
@@ -82,7 +99,6 @@ class BookingAdmin(admin.ModelAdmin):
         "payment_status",
         "payment_method",
         "service_type",
-        "scheduled_date",
     )
 
     ordering = ("-scheduled_date", "-scheduled_time")
@@ -118,6 +134,15 @@ class BookingAdmin(admin.ModelAdmin):
 
 
 class ServiceReviewAdmin(admin.ModelAdmin):
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        extra_context = {
+            **(extra_context or {}),
+            "show_save_and_add_another": False,
+            "show_save_and_continue": False,
+        }
+        return super().changeform_view(request, object_id, form_url, extra_context)
+
     list_display = (
         "service",
         "user",

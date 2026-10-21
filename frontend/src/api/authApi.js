@@ -36,6 +36,9 @@ async function getCurrentUser() {
     throw error;
   }
 }
+async function getNotifications() {
+  return await apiClient.get("/notifications/");
+}
 async function logout() {
   try {
     await apiClient.post("/auth/logout/");
@@ -60,4 +63,4 @@ function isMissing(error) {
     (error.status === 404 || error.status === 0)
   );
 }
-export { getCurrentUser, login, logout, register, updateProfile };
+export { getCurrentUser, getNotifications, login, logout, register, updateProfile };

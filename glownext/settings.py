@@ -71,6 +71,11 @@ JAZZMIN_SETTINGS = {
 
     "site_brand": "GlowNext",
 
+    "site_logo": "images/glownext-logo.svg",
+    "login_logo": "images/glownext-logo.svg",
+    "site_icon": "images/glownext-logo.svg",
+    "site_logo_classes": "img-fluid",
+
     "welcome_sign": "Welcome to GlowNext Administration",
 
     "copyright": "GlowNext",
@@ -108,7 +113,8 @@ JAZZMIN_SETTINGS = {
     "default_icon_parents": "fas fa-folder",
     "default_icon_children": "fas fa-circle",
 
-    
+    "custom_css": "css/admin.css",
+    "use_google_fonts_cdn": False,
 }
 
 MIDDLEWARE = [

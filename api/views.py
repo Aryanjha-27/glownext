@@ -384,17 +384,32 @@ class VendorBookingsAPI(APIView):
                 )
         elif action == "complete" and booking.booking_status == "Confirmed":
             booking.booking_status = "Completed"
-            message = f"Your service for booking {booking.bid} has been completed."
-            if booking.payment_method == "COD":
-                message += " Please confirm your cash payment."
-            elif booking.payment_method == "Khalti" and booking.payment_status == "Paid":
-                message += "Thank You"
-            create_user_notification(
-                booking.customer,
-                message,
-                notification_type="Booking",
-                booking=booking,
+            message = (
+                f"Your vendor marked the service for booking {booking.bid} as completed. "
+                "If the service was not completed, please contact GlowNext support."
             )
+            if booking.payment_method == "COD":
+                message += " If it was completed, please confirm your cash payment."
+            elif booking.payment_method == "Khalti" and booking.payment_status == "Paid":
+                message += " Thank you for choosing GlowNext."
+            with transaction.atomic():
+                booking.save(
+                    update_fields=[
+                        "booking_status",
+                        "decline_reason",
+                        "payment_status",
+                        "commission_amount",
+                        "vendor_amount",
+                        "updated",
+                    ]
+                )
+                create_user_notification(
+                    booking.customer,
+                    message,
+                    notification_type="Booking",
+                    booking=booking,
+                )
+            return Response(BookingSerializer(booking).data)
         else:
             return Response({"detail": "This booking cannot be changed from its current status."}, status=status.HTTP_400_BAD_REQUEST)
         booking.save(update_fields=["booking_status", "decline_reason", "payment_status", "commission_amount", "vendor_amount", "updated"])
