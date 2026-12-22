@@ -19,19 +19,7 @@ def jazzmin_analytics_index(request, extra_context=None):
 
 admin.site.index = jazzmin_analytics_index
 
-
-
-
-class CategoryAdmin(admin.ModelAdmin):
-    pass
-
-
-
-
-
-
-class ServiceAdmin(admin.ModelAdmin):
-
+class HideSaveButtonsMixin:
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         extra_context = {
             **(extra_context or {}),
@@ -40,6 +28,8 @@ class ServiceAdmin(admin.ModelAdmin):
         }
         return super().changeform_view(request, object_id, form_url, extra_context)
 
+
+class ServiceAdmin(HideSaveButtonsMixin, admin.ModelAdmin):
     list_display = (
         "title",
         "vendor",
@@ -70,19 +60,13 @@ class ServiceAdmin(admin.ModelAdmin):
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "vendor":
-            kwargs["queryset"] = vendor_models.vendor.objects.filter(is_verified=True).order_by("store_name")
+            kwargs["queryset"] = vendor_models.vendor.objects.filter(
+                is_verified=True
+            ).order_by("store_name")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
-class BookingAdmin(admin.ModelAdmin):
 
-    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
-        extra_context = {
-            **(extra_context or {}),
-            "show_save_and_add_another": False,
-            "show_save_and_continue": False,
-        }
-        return super().changeform_view(request, object_id, form_url, extra_context)
-
+class BookingAdmin(HideSaveButtonsMixin, admin.ModelAdmin):
     list_display = (
         "bid",
         "customer",
@@ -133,16 +117,7 @@ class BookingAdmin(admin.ModelAdmin):
     vendor.admin_order_field = "service__vendor__store_name"
 
 
-class ServiceReviewAdmin(admin.ModelAdmin):
-
-    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
-        extra_context = {
-            **(extra_context or {}),
-            "show_save_and_add_another": False,
-            "show_save_and_continue": False,
-        }
-        return super().changeform_view(request, object_id, form_url, extra_context)
-
+class ServiceReviewAdmin(HideSaveButtonsMixin, admin.ModelAdmin):
     list_display = (
         "service",
         "user",

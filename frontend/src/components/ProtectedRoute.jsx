@@ -9,7 +9,7 @@ function ProtectedRoute({ children, requireUserType }) {
 
   if (!isAuthenticated) {
     return (
-      <div className="gn-container py-20">
+      <div className="gn-container py-12">
         <div className="gn-card mx-auto max-w-md p-8 text-center border border-border">
           <h1 className="font-display text-3xl text-foreground">Log in to continue</h1>
           <p className="mt-2 text-sm text-muted-foreground">

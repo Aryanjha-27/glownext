@@ -36,7 +36,7 @@ export default function Home() {
   return (
     <>
       <section className="relative overflow-hidden bg-transparent text-foreground">
-        <div className="relative gn-container grid min-h-[70vh] items-center gap-8 py-10 lg:grid-cols-2 lg:gap-10">
+        <div className="relative gn-container grid items-start gap-8 pt-8 pb-0 lg:grid-cols-2 lg:gap-10">
           <div className="relative z-10 max-w-xl">
             <p className="gn-eyebrow text-primary">Beauty, On Your Schedule</p>
             <h1 className="mt-4 font-display text-5xl leading-[0.95] text-foreground sm:text-6xl lg:text-7xl">
@@ -61,14 +61,14 @@ export default function Home() {
               <img
                 src={hero}
                 alt="Professional beauty salon treatment"
-                className="h-[420px] w-full object-cover sm:h-[500px]"
+                className="h-[300px] w-full object-cover object-center sm:h-[360px] lg:h-[300px]"
               />
             </div>
           </div>
         </div>
       </section>
 
-      <section className="gn-section">
+      <section className="gn-section pt-12">
         <div className="gn-container">
           <p className="gn-eyebrow">Service List</p>
           <h2 className="mt-2 text-3xl sm:text-4xl text-foreground font-display">Pick Your Service</h2>

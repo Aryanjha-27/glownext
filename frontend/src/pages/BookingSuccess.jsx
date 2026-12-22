@@ -5,8 +5,8 @@ export default function BookingSuccess() {
   const bid = searchParams.get("bid");
 
   return (
-    <div className="gn-container py-20 text-center">
-      <div className="gn-card mx-auto max-w-md p-10 border border-border">
+    <div className="gn-container py-12 text-center">
+      <div className="gn-card mx-auto max-w-md p-8 border border-border">
         <div className="size-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-4xl mx-auto mb-4">
           <i className="fa-solid fa-circle-check" />
         </div>

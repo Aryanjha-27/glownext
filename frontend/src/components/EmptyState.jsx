@@ -10,7 +10,7 @@ function EmptyState({
   children,
 }) {
   return (
-    <div className="gn-card flex flex-col items-center gap-4 border-dashed px-6 py-14 text-center">
+    <div className="gn-card flex flex-col items-center gap-4 border-dashed px-6 py-10 text-center">
       <span className="grid size-14 place-items-center rounded-full bg-secondary text-xl text-primary">
         <i className={icon} aria-hidden="true" />
       </span>

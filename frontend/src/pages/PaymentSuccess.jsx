@@ -5,8 +5,8 @@ export default function PaymentSuccess() {
   const purchaseOrderId = searchParams.get("purchase_order_id");
 
   return (
-    <div className="gn-container py-20 text-center">
-      <div className="gn-card mx-auto max-w-md border border-border p-10">
+    <div className="gn-container py-12 text-center">
+      <div className="gn-card mx-auto max-w-md border border-border p-8">
         <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full bg-emerald-100 text-4xl text-emerald-600">
           <i className="fa-solid fa-circle-check" aria-hidden="true" />
         </div>

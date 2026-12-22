@@ -88,10 +88,23 @@ class RegisterAPI(APIView):
         if errors:
             return Response(errors, status=status.HTTP_400_BAD_REQUEST)
         with transaction.atomic():
-            user = UserModel.objects.create_user( email=email,username=username,password=password,)
-            ProfileModel.objects.create(user=user,full_name=full_name or username,mobile=data.get("mobile") or "",user_type=user_type,)
+            user = UserModel.objects.create_user(
+                email=email,
+                username=username,
+                password=password,
+            )
+            ProfileModel.objects.create(
+                user=user,
+                full_name=full_name or username,
+                mobile=data.get("mobile") or "",
+                user_type=user_type,
+            )
             if user_type == "Vendor":
-                VendorModel.objects.create(user=user,store_name=full_name or username,email=email,)
+                VendorModel.objects.create(
+                    user=user,
+                    store_name=full_name or username,
+                    email=email,
+                )
         return Response(jwt_payload(user), status=status.HTTP_201_CREATED)
 
 

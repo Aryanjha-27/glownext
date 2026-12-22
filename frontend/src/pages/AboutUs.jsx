@@ -32,7 +32,7 @@ export default function AboutUs() {
   ];
 
   return (
-    <div className="bg-background text-foreground py-12">
+    <div className="bg-background text-foreground">
       <section className="gn-container text-center max-w-3xl mx-auto py-10">
         <span className="gn-eyebrow">Our Story &amp; Mission</span>
         <h1 className="mt-3 text-4xl sm:text-6xl font-display leading-tight">
@@ -55,7 +55,7 @@ export default function AboutUs() {
       </section>
 
       <section className="gn-section">
-        <div className="gn-container grid gap-12 lg:grid-cols-2 items-center">
+        <div className="gn-container grid gap-8 lg:grid-cols-2 items-center">
           <div>
             <span className="gn-eyebrow">Why We Exist</span>
             <h2 className="mt-2 text-3xl sm:text-4xl font-display">Bringing the Salon Experience Right to You</h2>
@@ -111,7 +111,7 @@ export default function AboutUs() {
       </section>
 
       <section className="gn-container py-12">
-        <div className="gn-card p-10 sm:p-14 bg-background border border-border rounded-3xl flex flex-col md:flex-row items-center justify-between gap-6">
+        <div className="gn-card p-8 sm:p-10 bg-background border border-border rounded-3xl flex flex-col md:flex-row items-center justify-between gap-6">
           <div>
             <h3 className="text-2xl sm:text-3xl font-display">Are You a Salon Owner or Stylist?</h3>
             <p className="mt-2 text-sm text-muted-foreground max-w-lg">

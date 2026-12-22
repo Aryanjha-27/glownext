@@ -43,7 +43,7 @@ export default function Login() {
   };
 
   return (
-    <div className="gn-container py-16">
+    <div className="gn-container py-12">
       <div className="mx-auto max-w-md">
         <div className="text-center">
           <p className="gn-eyebrow text-primary">Welcome Back</p>

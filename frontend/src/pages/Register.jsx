@@ -64,7 +64,7 @@ export default function Register() {
   };
 
   return (
-    <div className="gn-container py-16">
+    <div className="gn-container py-12">
       <div className="mx-auto max-w-xl">
         <div className="text-center">
           <p className="gn-eyebrow text-primary">Join Glow Next</p>

@@ -40,16 +40,8 @@ export default function Salons() {
         </p>
       </div>
 
-      <div className="mt-10">
-        {isLoading ? (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="gn-card p-5 text-sm text-muted-foreground">
-                Loading salons...
-              </div>
-            ))}
-          </div>
-        ) : error ? (
+      <div className="mt-10" aria-busy={isLoading}>
+        {error ? (
           <ErrorMessage error={error} onRetry={fetchVendors} />
         ) : vendors.length > 0 ? (
           <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
@@ -106,7 +98,7 @@ export default function Salons() {
               );
             })}
           </div>
-        ) : (
+        ) : isLoading ? null : (
           <EmptyState title="No salons registered yet" />
         )}
       </div>

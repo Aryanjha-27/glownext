@@ -123,16 +123,8 @@ export default function Services() {
         </div>
       ) : null}
 
-      <div className="mt-10">
-        {servicesLoading ? (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="gn-card p-5 text-sm text-muted-foreground">
-                Loading services...
-              </div>
-            ))}
-          </div>
-        ) : servicesError ? (
+      <div className="mt-10" aria-busy={servicesLoading}>
+        {servicesError ? (
           <ErrorMessage
             error={servicesError}
             onRetry={fetchServices}
@@ -143,7 +135,7 @@ export default function Services() {
               <ServiceCard key={String(service.sid)} service={service} />
             ))}
           </div>
-        ) : (
+        ) : servicesLoading ? null : (
           <EmptyState
             title="No services found"
             description="Try changing your search term or selecting a different category."

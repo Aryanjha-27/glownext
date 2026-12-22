@@ -2,8 +2,8 @@ import { Link } from "react-router-dom";
 
 export default function NotFound() {
   return (
-    <div className="gn-container py-24 text-center">
-      <div className="gn-card mx-auto max-w-md p-10 border border-border">
+    <div className="gn-container py-16 text-center">
+      <div className="gn-card mx-auto max-w-md p-8 border border-border">
         <p className="font-display text-7xl text-primary">404</p>
         <h1 className="mt-4 font-display text-3xl text-foreground">Page Not Found</h1>
         <p className="mt-2 text-sm text-muted-foreground">

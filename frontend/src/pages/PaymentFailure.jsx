@@ -5,8 +5,8 @@ export default function PaymentFailure() {
   const purchaseOrderId = searchParams.get("purchase_order_id");
 
   return (
-    <div className="gn-container py-20 text-center">
-      <div className="gn-card mx-auto max-w-md border border-border p-10">
+    <div className="gn-container py-12 text-center">
+      <div className="gn-card mx-auto max-w-md border border-border p-8">
         <div className="mx-auto mb-4 flex size-20 items-center justify-center rounded-full bg-red-100 text-4xl text-red-600">
           <i className="fa-solid fa-circle-xmark" aria-hidden="true" />
         </div>
