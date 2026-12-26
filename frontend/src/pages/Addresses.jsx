@@ -4,6 +4,9 @@ import { DashboardNav } from "@/components/DashboardNav";
 import { listAddresses, createAddress, deleteAddress } from "@/api/addressApi";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { EmptyState } from "@/components/EmptyState";
+import { FieldError } from "@/components/FieldError";
+import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
+import { useNotifications } from "@/context/notificationContextStore";
 
 export default function Addresses() {
   return (
@@ -14,9 +17,11 @@ export default function Addresses() {
 }
 
 function AddressesContent() {
+  const { confirm } = useNotifications();
   const [addresses, setAddresses] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [formError, setFormError] = useState(null);
 
   const [showAdd, setShowAdd] = useState(false);
   const [title, setTitle] = useState("Home");
@@ -43,6 +48,7 @@ function AddressesContent() {
   const handleAdd = async (e) => {
     e.preventDefault();
     if (!fullAddress.trim()) return;
+    setFormError(null);
     setSaving(true);
     try {
       await createAddress({ full_name: title, address: fullAddress });
@@ -50,14 +56,20 @@ function AddressesContent() {
       setShowAdd(false);
       await fetchAddresses();
     } catch (err) {
-      setError(err);
+      setFormError(err);
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (id) => {
-    if (!confirm("Are you sure you want to remove this address?")) return;
+    const accepted = await confirm({
+      title: "Delete saved address?",
+      message: "This address will be removed from your saved addresses.",
+      confirmLabel: "Delete address",
+      variant: "danger",
+    });
+    if (!accepted) return;
     try {
       await deleteAddress(id);
       await fetchAddresses();
@@ -87,29 +99,45 @@ function AddressesContent() {
       </div>
 
       {showAdd ? (
-        <form onSubmit={handleAdd} className="gn-card mt-6 p-6 border border-border max-w-xl space-y-4">
+        <form onSubmit={handleAdd} onInvalidCapture={(event) => recordInvalidField(event, setFormError)} className="gn-card mt-6 p-6 border border-border max-w-xl space-y-4">
           <h3 className="font-bold text-lg">Add Delivery Address</h3>
+          {formError ? <ErrorMessage error={formError} /> : null}
           <div>
             <label className="gn-label block mb-1">Address Label</label>
             <input
               type="text"
+              id="address-label"
+              name="full_name"
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              aria-invalid={Boolean(formError?.fieldErrors?.full_name)}
+              aria-describedby={formError?.fieldErrors?.full_name ? "address-label-error" : undefined}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setFormError((current) => clearFieldError(current, "full_name"));
+              }}
               placeholder="e.g. Home, Office, Apartment"
               className="gn-input w-full"
             />
+            <FieldError error={formError} name="full_name" id="address-label-error" />
           </div>
           <div>
             <label className="gn-label block mb-1">Full Street Address</label>
             <textarea
+              name="address"
               required
               rows={2}
               value={fullAddress}
-              onChange={(e) => setFullAddress(e.target.value)}
+              aria-invalid={Boolean(formError?.fieldErrors?.address)}
+              aria-describedby={formError?.fieldErrors?.address ? "address-error" : undefined}
+              onChange={(e) => {
+                setFullAddress(e.target.value);
+                setFormError((current) => clearFieldError(current, "address"));
+              }}
               placeholder="House/Apt number, Street, Ward, City"
               className="gn-input w-full"
             />
+            <FieldError error={formError} name="address" id="address-error" />
           </div>
           <button type="submit" disabled={saving} className="gn-btn gn-btn-primary">
             {saving ? "Saving..." : "Save Address"}

@@ -4,6 +4,8 @@ import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { DashboardNav } from "@/components/DashboardNav";
 import { updateProfile } from "@/api/authApi";
 import { ErrorMessage } from "@/components/ErrorMessage";
+import { FieldError } from "@/components/FieldError";
+import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
 
 export default function Profile() {
   return (
@@ -21,14 +23,12 @@ function ProfileContent() {
   const [address, setAddress] = useState(user?.profile?.address ?? user?.address ?? "");
   const [profileImage, setProfileImage] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [success, setSuccess] = useState(false);
   const [error, setError] = useState(null);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    setSuccess(false);
 
     try {
       const payload = new FormData();
@@ -37,7 +37,6 @@ function ProfileContent() {
       payload.append("address", address);
       if (profileImage) payload.append("image", profileImage);
       await updateProfile(payload);
-      setSuccess(true);
       setProfileImage(null);
       await refresh();
     } catch (err) {
@@ -57,13 +56,7 @@ function ProfileContent() {
       </div>
 
       <div className="mt-8 max-w-xl">
-        <form className="gn-card p-8 border border-border space-y-5" onSubmit={handleSubmit}>
-          {success ? (
-            <div className="rounded-xl bg-emerald-50 p-4 text-emerald-800 text-sm font-semibold border border-emerald-200">
-              ✓ Profile updated successfully!
-            </div>
-          ) : null}
-
+        <form className="gn-card p-8 border border-border space-y-5" onSubmit={handleSubmit} onInvalidCapture={(event) => recordInvalidField(event, setError)}>
           <div>
             <label className="gn-label block mb-1">Username / Email</label>
             <input
@@ -79,47 +72,75 @@ function ProfileContent() {
             <label className="gn-label block mb-1" htmlFor="fullName">Full Name</label>
             <input
               id="fullName"
+              name="full_name"
               type="text"
               required
               value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
+              aria-invalid={Boolean(error?.fieldErrors?.full_name)}
+              aria-describedby={error?.fieldErrors?.full_name ? "profile-name-error" : undefined}
+              onChange={(e) => {
+                setFullName(e.target.value);
+                setError((current) => clearFieldError(current, "full_name"));
+              }}
               className="gn-input w-full"
             />
+            <FieldError error={error} name="full_name" id="profile-name-error" />
           </div>
 
           <div>
             <label className="gn-label block mb-1" htmlFor="mobile">Mobile Number</label>
             <input
               id="mobile"
+              name="mobile"
               type="tel"
               value={mobile}
-              onChange={(e) => setMobile(e.target.value)}
+              aria-invalid={Boolean(error?.fieldErrors?.mobile)}
+              aria-describedby={error?.fieldErrors?.mobile ? "profile-mobile-error" : undefined}
+              onChange={(e) => {
+                setMobile(e.target.value);
+                setError((current) => clearFieldError(current, "mobile"));
+              }}
               className="gn-input w-full"
               placeholder="+977 98XXXXXXXX"
             />
+            <FieldError error={error} name="mobile" id="profile-mobile-error" />
           </div>
 
           <div>
             <label className="gn-label block mb-1" htmlFor="address">Default Address</label>
             <textarea
               id="address"
+              name="address"
               rows={2}
               value={address}
-              onChange={(e) => setAddress(e.target.value)}
+              aria-invalid={Boolean(error?.fieldErrors?.address)}
+              aria-describedby={error?.fieldErrors?.address ? "profile-address-error" : undefined}
+              onChange={(e) => {
+                setAddress(e.target.value);
+                setError((current) => clearFieldError(current, "address"));
+              }}
               className="gn-input w-full"
               placeholder="Your city, street, or landmark"
             />
+            <FieldError error={error} name="address" id="profile-address-error" />
           </div>
 
           <div>
             <label className="gn-label block mb-1" htmlFor="profileImage">Profile Photo</label>
             <input
               id="profileImage"
+              name="image"
               type="file"
               accept="image/*"
-              onChange={(e) => setProfileImage(e.target.files?.[0] ?? null)}
+              aria-invalid={Boolean(error?.fieldErrors?.image)}
+              aria-describedby={error?.fieldErrors?.image ? "profile-image-error" : undefined}
+              onChange={(e) => {
+                setProfileImage(e.target.files?.[0] ?? null);
+                setError((current) => clearFieldError(current, "image"));
+              }}
               className="gn-input w-full"
             />
+            <FieldError error={error} name="image" id="profile-image-error" />
           </div>
 
           {error ? <ErrorMessage error={error} /> : null}

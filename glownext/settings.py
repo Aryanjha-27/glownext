@@ -34,17 +34,18 @@ PLATFORM_COMMISSION_PERCENT = env.int("PLATFORM_COMMISSION_PERCENT", 10)
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
-SECRET_KEY = 'django-insecure-*@kr8y)wbx48u7&q9fx*td&j6tj8al@_aa+y*w0q5(uaym3w-i'
+SECRET_KEY = env.str("DJANGO_SECRET_KEY")
 
-DEBUG = True
+DEBUG = env.bool("DEBUG", False)
 
-ALLOWED_HOSTS = ["localhost", "127.0.0.1", "testserver"]
+ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1", "testserver"])
 
 
 INSTALLED_APPS = [
     'jazzmin',
     "rest_framework",
     "corsheaders",
+    "rest_framework_simplejwt.token_blacklist",
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -87,7 +88,10 @@ JAZZMIN_SETTINGS = {
 
     "hide_apps": [],
 
-    "hide_models": [],
+    "hide_models": [
+        "token_blacklist.OutstandingToken",
+        "token_blacklist.BlacklistedToken",
+    ],
 
     "order_with_respect_to": [
         "userauth",
@@ -131,12 +135,13 @@ MIDDLEWARE = [
 ]
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:5173",
+    "http://127.0.0.1:5173",
 ]
 CORS_ALLOW_CREDENTIALS = True
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "api.authentication.LogoutAwareJWTAuthentication",
     ],
 }
 
@@ -165,7 +170,7 @@ DATABASES = {
         "ENGINE": env.str("DB_ENGINE", "django.db.backends.mysql"),
         "NAME": env.str("DB_NAME", "glownext"),
         "USER": env.str("DB_USER", "root"),
-        "PASSWORD": env.str("DB_PASSWORD", "itsmylife1234"),
+        "PASSWORD": env.str("DB_PASSWORD", ""),
         "HOST": env.str("DB_HOST", "127.0.0.1"),
         "PORT": env.int("DB_PORT", 3306),
     }
@@ -374,5 +379,5 @@ SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
     "REFRESH_TOKEN_LIFETIME": timedelta(minutes=60),
     "ROTATE_REFRESH_TOKENS": True,
-    "BLACKLIST_AFTER_ROTATION": False,
+    "BLACKLIST_AFTER_ROTATION": True,
 }

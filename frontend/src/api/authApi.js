@@ -1,4 +1,4 @@
-import { API_SERVER_URL, apiClient, backendMissing, setTokens } from "./apiClient";
+import { API_SERVER_URL, apiClient, backendMissing, isMissingEndpointError, setTokens } from "./apiClient";
 async function login(payload) {
   try {
     const backendUrl = API_SERVER_URL || "http://127.0.0.1:8000";
@@ -12,7 +12,7 @@ async function login(payload) {
     setTokens(accessToken, refreshToken);
     return data;
   } catch (error) {
-    if (isMissing(error)) return backendMissing("POST /api/auth/login/");
+    if (isMissingEndpointError(error)) return backendMissing("POST /api/auth/login/");
     throw error;
   }
 }
@@ -24,7 +24,7 @@ async function register(payload) {
     if (accessToken) setTokens(accessToken, refreshToken);
     return data;
   } catch (error) {
-    if (isMissing(error)) return backendMissing("POST /api/auth/register/");
+    if (isMissingEndpointError(error)) return backendMissing("POST /api/auth/register/");
     throw error;
   }
 }
@@ -32,7 +32,7 @@ async function getCurrentUser() {
   try {
     return await apiClient.get("/auth/user/");
   } catch (error) {
-    if (isMissing(error)) return backendMissing("GET /api/auth/user/");
+    if (isMissingEndpointError(error)) return backendMissing("GET /api/auth/user/");
     throw error;
   }
 }
@@ -41,7 +41,11 @@ async function getNotifications() {
 }
 async function logout() {
   try {
-    await apiClient.post("/auth/logout/");
+    let refresh = null;
+    if (typeof window !== "undefined") {
+      refresh = window.localStorage.getItem("glownext.refresh_token");
+    }
+    await apiClient.post("/auth/logout/", refresh ? { refresh } : {});
   } catch {
   } finally {
     setTokens(null, null);
@@ -51,16 +55,8 @@ async function updateProfile(data) {
   try {
     return await apiClient.patch("/auth/profile/", data);
   } catch (error) {
-    if (isMissing(error)) return backendMissing("PATCH /api/auth/profile/");
+    if (isMissingEndpointError(error)) return backendMissing("PATCH /api/auth/profile/");
     throw error;
   }
-}
-function isMissing(error) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    (error.status === 404 || error.status === 0)
-  );
 }
 export { getCurrentUser, getNotifications, login, logout, register, updateProfile };

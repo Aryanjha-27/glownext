@@ -1,13 +1,15 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Link, useParams } from "react-router-dom";
 import { getService } from "@/api/serviceApi";
-import { imageUrl } from "@/utils/imageUrl";
 import { formatPrice } from "@/utils/formatPrice";
 import { RatingStars } from "@/components/RatingStars";
+import { ServicePhotoGallery } from "@/components/ServicePhotoGallery";
 import { ReviewCard } from "@/components/ReviewCard";
 import { listServiceReviews } from "@/api/reviewApi";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { formatDuration } from "@/utils/formatDuration";
+import { formatOperatingDays } from "@/utils/formatOperatingDays";
 
 export default function ServiceDetail() {
   const { slug } = useParams();
@@ -16,9 +18,8 @@ export default function ServiceDetail() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [reviews, setReviews] = useState([]);
-  const [failedImage, setFailedImage] = useState(null);
 
-  const fetchService = async () => {
+  const fetchService = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
@@ -31,18 +32,21 @@ export default function ServiceDetail() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [slug]);
 
   useEffect(() => {
-    fetchService();
-  }, [slug]);
+    void fetchService();
+  }, [fetchService]);
 
   if (isLoading) return <LoadingSpinner label="Loading service details..." />;
   if (error) return <ErrorMessage error={error} onRetry={fetchService} />;
   if (!service) return null;
 
-  const thumb = imageUrl(service.thumbnail);
-  const hasImage = thumb && failedImage !== thumb;
+  const photos = service.images?.length
+    ? service.images
+    : service.thumbnail
+      ? [{ id: "legacy", image: service.thumbnail, is_primary: true }]
+      : [];
   const vendorAddress = [
     service.vendor?.address,
     service.vendor?.user?.profile?.address,
@@ -53,6 +57,9 @@ export default function ServiceDetail() {
     .filter(Boolean)
     .filter((part, index, parts) => parts.indexOf(part) === index)
     .join(", ");
+  const operatingDays = Array.isArray(service.vendor?.operating_days)
+    ? service.vendor.operating_days
+    : [];
 
   return (
     <div className="gn-container py-12">
@@ -61,20 +68,7 @@ export default function ServiceDetail() {
       </Link>
 
       <div className="mt-6 grid gap-10 lg:grid-cols-2">
-        <div className="relative aspect-[4/3] overflow-hidden rounded-3xl border border-border">
-          {hasImage ? (
-            <img
-              src={thumb}
-              alt={service.title}
-              onError={() => setFailedImage(thumb)}
-              className="absolute inset-0 h-full w-full object-cover"
-            />
-          ) : (
-            <div className="absolute inset-0 grid place-items-center bg-secondary text-muted-foreground">
-              <i className="fa-regular fa-image text-5xl" />
-            </div>
-          )}
-        </div>
+        <ServicePhotoGallery photos={photos} title={service.title} />
 
         <div className="flex flex-col justify-between">
           <div>
@@ -122,6 +116,16 @@ export default function ServiceDetail() {
                     : `${service.service_type} Visit`}
                 </span>
               </div>
+              {service.vendor?.opening_time && service.vendor?.closing_time && operatingDays.length > 0 ? (
+                <div className="flex items-center gap-3">
+                    <i className="fa-solid fa-business-time text-primary" />
+                    <span>
+                      Salon hours: {formatOperatingDays(operatingDays)} ·{" "}
+                      {service.vendor.opening_time.slice(0, 5)}–
+                      {service.vendor.closing_time.slice(0, 5)}
+                    </span>
+                </div>
+              ) : null}
             </div>
 
             <div className="mt-6">
@@ -163,22 +167,22 @@ export default function ServiceDetail() {
   );
 }
 
-function formatDuration(minutes = 60) {
-  const value = Number(minutes) || 60;
-  const hours = Math.floor(value / 60);
-  const remaining = value % 60;
-  if (!hours) return `${remaining} minutes`;
-  if (!remaining) return `${hours} ${hours === 1 ? "hour" : "hours"}`;
-  return `${hours} ${hours === 1 ? "hour" : "hours"} ${remaining} minutes`;
-}
-
 function sanitizeDescription(html) {
   if (typeof DOMParser === "undefined") return "";
   const document = new DOMParser().parseFromString(html, "text/html");
-  document.querySelectorAll("script, style, iframe, object, embed, form").forEach((node) => node.remove());
+  const allowedTags = new Set([
+    "P", "BR", "B", "STRONG", "I", "EM", "U", "UL", "OL", "LI",
+    "H1", "H2", "H3", "H4", "BLOCKQUOTE", "A", "SPAN", "DIV",
+  ]);
+  document.body.querySelectorAll("*").forEach((node) => {
+    if (!allowedTags.has(node.tagName)) node.replaceWith(...node.childNodes);
+  });
   document.querySelectorAll("*").forEach((node) => {
     [...node.attributes].forEach((attribute) => {
-      if (attribute.name.toLowerCase().startsWith("on") || (attribute.name.toLowerCase() === "href" && attribute.value.toLowerCase().startsWith("javascript:"))) {
+      const name = attribute.name.toLowerCase();
+      if (name !== "href" && name !== "title" && name !== "target" && name !== "rel") {
+        node.removeAttribute(attribute.name);
+      } else if (name === "href" && !/^https?:\/\//i.test(attribute.value) && !/^mailto:/i.test(attribute.value)) {
         node.removeAttribute(attribute.name);
       }
     });

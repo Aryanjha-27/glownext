@@ -1,30 +1,40 @@
 import json
-from datetime import timedelta
+import math
+from datetime import time, timedelta
 from decimal import Decimal
 from urllib import request as urllib_request
+from urllib.error import URLError
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login as django_login
+from django.core.files.storage import default_storage
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import TruncDate
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
+from django.utils.dateparse import parse_time
 from django.utils import timezone
 from django.utils.text import slugify
+from PIL import Image, UnidentifiedImageError
 from rest_framework import status
+from rest_framework.exceptions import ValidationError as APIValidationError
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from store.models import (
+    Category,
     Service,
+    ServiceImage,
     ServiceReview,
     Booking,
 )
 from vendor.models import (
-    Dispute, Payout, vendor as VendorModel, DISPUTE_REASON,
+    Dispute, Payout, vendor as VendorModel, DISPUTE_REASON, DISPUTE_STATUS,
 )
 from userauth.models import profile as ProfileModel, user as UserModel, Notification
 from .serializers import (
@@ -38,10 +48,80 @@ from .serializers import (
     PayoutSerializer,
 )
 
+MAX_IMAGE_UPLOAD_SIZE = 10 * 1024 * 1024
+MAX_DOCUMENT_UPLOAD_SIZE = 10 * 1024 * 1024
+VENDOR_OPERATING_DAYS = (
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+)
 
-class TestAPI(APIView):
-    def get(self, request):
-        return Response({"message": "Django is connected!"})
+
+def parse_optional_time(value):
+    if value is None or value == "":
+        return None
+    if isinstance(value, time):
+        return value
+    if not isinstance(value, str):
+        return None
+    return parse_time(value)
+
+
+def parse_operating_days(value):
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or "[]")
+        except json.JSONDecodeError:
+            return None
+    if not isinstance(value, list):
+        return None
+    if any(not isinstance(day, str) or day not in VENDOR_OPERATING_DAYS for day in value):
+        return None
+    if len(set(value)) != len(value):
+        return None
+    return [day for day in VENDOR_OPERATING_DAYS if day in value]
+
+
+def validate_image_upload(upload, field_name):
+    if upload is None:
+        return
+    if upload.size > MAX_IMAGE_UPLOAD_SIZE:
+        raise APIValidationError({field_name: ["Image must be 10 MB or smaller."]})
+
+    try:
+        upload.seek(0)
+        with Image.open(upload) as image:
+            image.verify()
+            extension = "." + upload.name.rsplit(".", 1)[-1].lower()
+            if Image.registered_extensions().get(extension) != image.format:
+                raise APIValidationError({
+                    field_name: ["Use a supported image file with a matching file extension."]
+                })
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise APIValidationError({field_name: ["Upload a valid image file."]}) from exc
+    finally:
+        upload.seek(0)
+
+
+def validate_vendor_document_upload(upload):
+    if upload is None:
+        return
+    if upload.size > MAX_DOCUMENT_UPLOAD_SIZE:
+        raise APIValidationError({"document": ["Document must be 10 MB or smaller."]})
+
+    if upload.name.lower().endswith(".pdf"):
+        upload.seek(0)
+        header = upload.read(1024)
+        upload.seek(0)
+        if b"%PDF-" not in header:
+            raise APIValidationError({"document": ["Upload a valid PDF or image file."]})
+        return
+
+    validate_image_upload(upload, "document")
 
 
 def user_payload(user):
@@ -51,7 +131,12 @@ def user_payload(user):
 
 def jwt_payload(user):
     refresh = RefreshToken.for_user(user)
-    access_token = str(refresh.access_token)
+    invalidated_at = getattr(user, "jwt_invalidated_at", None)
+    logout_at = str(invalidated_at.timestamp()) if invalidated_at else "0"
+    refresh["logout_at"] = logout_at
+    access = refresh.access_token
+    access["logout_at"] = logout_at
+    access_token = str(access)
     refresh_token = str(refresh)
     return {
         "access": access_token,
@@ -70,6 +155,8 @@ class RegisterAPI(APIView):
         data = request.data
         email = (data.get("email") or "").strip().lower()
         username = (data.get("username") or "").strip()
+        if not username and email:
+            username = email.partition("@")[0]
         password = data.get("password") or ""
         password2 = data.get("password2") or ""
         full_name = (data.get("full_name") or "").strip()
@@ -77,10 +164,13 @@ class RegisterAPI(APIView):
         errors = {}
         if not email:
             errors["email"] = ["Email is required."]
-        if not username:
-            errors["username"] = ["Username is required."]
         if password != password2:
             errors["password2"] = ["Passwords do not match."]
+        if password:
+            try:
+                validate_password(password)
+            except DjangoValidationError as exc:
+                errors["password"] = list(exc.messages)
         if user_type not in {"Customer", "Vendor"}:
             errors["user_type"] = ["User type must be Customer or Vendor."]
         if UserModel.objects.filter(email__iexact=email).exists():
@@ -134,12 +224,14 @@ class ProfileAPI(APIView):
     permission_classes = [IsAuthenticated]
 
     def patch(self, request):
+        image = request.FILES.get("image")
+        validate_image_upload(image, "image")
         profile, _ = ProfileModel.objects.get_or_create(user=request.user)
         for field in ("full_name", "mobile", "address"):
             if field in request.data:
                 setattr(profile, field, request.data[field])
-        if "image" in request.FILES:
-            profile.image = request.FILES["image"]
+        if image:
+            profile.image = image
         profile.save(update_fields=["full_name", "mobile", "address", "image"])
         return Response(user_payload(request.user))
 
@@ -148,22 +240,52 @@ class LogoutAPI(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        request.user.jwt_invalidated_at = timezone.now()
+        request.user.save(update_fields=["jwt_invalidated_at"])
+        refresh_token = request.data.get("refresh")
+        if refresh_token:
+            try:
+                RefreshToken(refresh_token).blacklist()
+            except Exception:
+                pass
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CategoriesAPI(APIView):
     def get(self, request):
-        categories = Service.objects.exclude(category="").values_list("category", flat=True).distinct().order_by("category")
+        category_records = Category.objects.all().order_by("title")
         category_images = {}
+        for category in category_records:
+            if category.image:
+                category_images[category.title] = category.image.url
         services = (
             Service.objects.filter(status="Published")
             .exclude(category="")
-            .exclude(thumbnail="")
             .only("category", "thumbnail")
+            .prefetch_related("images")
             .order_by("-date")
         )
         for service in services:
-            category_images.setdefault(service.category, service.thumbnail.url)
+            photo = service.primary_image
+            if photo:
+                category_images.setdefault(service.category, photo.image.url)
+            elif service.thumbnail:
+                category_images.setdefault(service.category, service.thumbnail.url)
+
+        category_names = list(category_records.values_list("title", flat=True))
+        known_category_slugs = {slugify(title) for title in category_names}
+        service_category_names = (
+            Service.objects.exclude(category="")
+            .values_list("category", flat=True)
+            .distinct()
+            .order_by("category")
+        )
+        for title in service_category_names:
+            category_slug = slugify(title)
+            if title.strip() and category_slug not in known_category_slugs:
+                category_names.append(title)
+                known_category_slugs.add(category_slug)
+        category_names.sort(key=str.casefold)
 
         return Response([
             {
@@ -172,7 +294,7 @@ class CategoriesAPI(APIView):
                 "slug": slugify(title),
                 "image": category_images.get(title),
             }
-            for title in categories
+            for title in category_names
         ])
 
     def post(self, request):
@@ -183,7 +305,27 @@ class CategoriesAPI(APIView):
         title = (request.data.get("title") or "").strip()
         if not title:
             return Response({"title": ["Category title is required."]}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({"id": slugify(title), "title": title, "slug": slugify(title), "image": None}, status=status.HTTP_201_CREATED)
+        if not title.isascii() or not title.replace(" ", "").isalpha():
+            return Response(
+                {"title": ["Use English letters and spaces only."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if Category.objects.filter(
+            Q(title__iexact=title) | Q(slug=slugify(title)),
+        ).exists():
+            return Response({"title": ["A category with this name already exists."]}, status=status.HTTP_400_BAD_REQUEST)
+        image = request.FILES.get("image")
+        validate_image_upload(image, "image")
+        category = Category.objects.create(
+            title=title,
+            image=image,
+        )
+        return Response({
+            "id": category.slug,
+            "title": category.title,
+            "slug": category.slug,
+            "image": category.image.url if category.image else None,
+        }, status=status.HTTP_201_CREATED)
 
 
 def category_filter_queryset(queryset, request):
@@ -193,9 +335,30 @@ def category_filter_queryset(queryset, request):
     return queryset.filter(category__iexact=category_value.replace("-", " "))
 
 
+def persist_service_category(category):
+    if not isinstance(category, str):
+        return ""
+    title = category.strip()
+    if not title:
+        return ""
+
+    category_slug = slugify(title)
+    existing = Category.objects.filter(
+        Q(title__iexact=title) | Q(slug=category_slug)
+    ).first()
+    if existing:
+        return existing.title
+
+    category_record = Category.objects.create(title=title)
+    return category_record.title
+
+
 class ServicesAPI(APIView):
     def get(self, request):
-        services = Service.objects.filter(status="Published", vendor__is_verified=True).select_related("vendor")
+        services = Service.objects.filter(
+            status="Published",
+            vendor__verification_status="Verified",
+        ).select_related("vendor").prefetch_related("images")
         services = category_filter_queryset(services, request)
         search = request.query_params.get("search")
         if search:
@@ -257,6 +420,188 @@ def require_customer(request):
     return request.user, None
 
 
+def visible_bookings(queryset):
+    return queryset.filter(Q(payment_method="COD") | Q(payment_status="Paid"))
+
+
+def save_service_photos(service, request):
+    files = request.FILES.getlist("photos")
+    manifest_value = request.data.get("photo_manifest")
+    legacy_photo = request.FILES.get("thumbnail")
+    for photo in files:
+        validate_image_upload(photo, "photos")
+    validate_image_upload(legacy_photo, "thumbnail")
+    existing_images = list(service.images.all())
+    old_file_names = set()
+
+    def schedule_file_cleanup(file_names):
+        names = tuple(name for name in file_names if name)
+        if not names:
+            return
+
+        def delete_unused_files():
+            for name in names:
+                if not ServiceImage.objects.filter(image=name).exists() and not Service.objects.filter(thumbnail=name).exists():
+                    default_storage.delete(name)
+
+        transaction.on_commit(delete_unused_files)
+
+    if manifest_value is None:
+        if not files and not legacy_photo:
+            return
+
+        next_position = len(existing_images)
+        has_primary = any(image.is_primary for image in existing_images)
+        for index, photo_file in enumerate(files):
+            image = ServiceImage(
+                service=service,
+                image=photo_file,
+                position=next_position + index,
+                is_primary=not has_primary and index == 0,
+            )
+            try:
+                image.full_clean()
+            except DjangoValidationError as exc:
+                raise APIValidationError({"photos": exc.messages}) from exc
+            image.save()
+            has_primary = True
+
+        if legacy_photo:
+            primary = (
+                ServiceImage.objects.filter(service=service, is_primary=True).first()
+                or (existing_images[0] if existing_images else None)
+            )
+            if primary:
+                old_file_names.add(primary.image.name)
+                primary.image = legacy_photo
+                primary.focal_x = 50
+                primary.focal_y = 50
+                primary.save(update_fields=["image", "focal_x", "focal_y"])
+            else:
+                primary = ServiceImage(
+                    service=service,
+                    image=legacy_photo,
+                    position=0,
+                    is_primary=True,
+                )
+                try:
+                    primary.full_clean()
+                except DjangoValidationError as exc:
+                    raise APIValidationError({"thumbnail": exc.messages}) from exc
+                primary.save()
+
+        if service.thumbnail:
+            old_file_names.add(service.thumbnail.name)
+            service.thumbnail = None
+            service.save(update_fields=["thumbnail"])
+        schedule_file_cleanup(old_file_names)
+        return
+
+    try:
+        manifest = json.loads(manifest_value) if isinstance(manifest_value, str) else manifest_value
+    except (TypeError, ValueError) as exc:
+        raise APIValidationError({"photo_manifest": "Photo information must be valid JSON."}) from exc
+    if not isinstance(manifest, list):
+        raise APIValidationError({"photo_manifest": "Photo information must be a list."})
+
+    images_by_id = {image.pk: image for image in existing_images}
+    used_ids = set()
+    used_file_indexes = set()
+    normalized_manifest = []
+
+    for item in manifest:
+        if not isinstance(item, dict):
+            raise APIValidationError({"photo_manifest": "Each photo must be an object."})
+
+        image_id = item.get("id")
+        if image_id is not None:
+            try:
+                image_id = int(image_id)
+            except (TypeError, ValueError) as exc:
+                raise APIValidationError({"photo_manifest": "A photo id is invalid."}) from exc
+            if image_id not in images_by_id or image_id in used_ids:
+                raise APIValidationError({"photo_manifest": "A photo does not belong to this service."})
+            used_ids.add(image_id)
+
+        file_index = item.get("upload_index")
+        if file_index is not None:
+            if isinstance(file_index, bool) or not isinstance(file_index, int):
+                raise APIValidationError({"photo_manifest": "An upload index is invalid."})
+            if file_index < 0 or file_index >= len(files) or file_index in used_file_indexes:
+                raise APIValidationError({"photo_manifest": "An uploaded photo is missing or duplicated."})
+            used_file_indexes.add(file_index)
+
+        if image_id is None and file_index is None:
+            raise APIValidationError({"photo_manifest": "Each photo needs an existing id or an uploaded file."})
+
+        is_primary = item.get("is_primary") is True
+        if item.get("is_primary") not in (True, False):
+            raise APIValidationError({"photo_manifest": "Choose whether each photo is the cover photo."})
+
+        focal_point = {}
+        for coordinate in ("focal_x", "focal_y"):
+            value = item.get(coordinate, 50)
+            if isinstance(value, bool):
+                raise APIValidationError({"photo_manifest": "A photo focus point is invalid."})
+            try:
+                value = float(value)
+            except (TypeError, ValueError) as exc:
+                raise APIValidationError({"photo_manifest": "A photo focus point is invalid."}) from exc
+            if not math.isfinite(value) or not 0 <= value <= 100:
+                raise APIValidationError({"photo_manifest": "Photo focus points must be between 0 and 100."})
+            focal_point[coordinate] = value
+
+        if file_index is not None:
+            image = ServiceImage(
+                service=service,
+                image=files[file_index],
+                focal_x=focal_point["focal_x"],
+                focal_y=focal_point["focal_y"],
+            )
+            try:
+                image.full_clean(exclude=["service"])
+            except DjangoValidationError as exc:
+                raise APIValidationError({"photos": exc.messages}) from exc
+
+        normalized_manifest.append({
+            "id": image_id,
+            "upload_index": file_index,
+            "is_primary": is_primary,
+            **focal_point,
+        })
+
+    if len(used_file_indexes) != len(files):
+        raise APIValidationError({"photo_manifest": "Every uploaded photo must be included in the photo list."})
+    if normalized_manifest and sum(item["is_primary"] for item in normalized_manifest) != 1:
+        raise APIValidationError({"photo_manifest": "Choose exactly one cover photo."})
+
+    retained_ids = set()
+    for position, item in enumerate(normalized_manifest):
+        image = images_by_id.get(item["id"]) if item["id"] is not None else ServiceImage(service=service)
+        if item["upload_index"] is not None:
+            if image.pk and image.image:
+                old_file_names.add(image.image.name)
+            image.image = files[item["upload_index"]]
+        image.position = position
+        image.is_primary = item["is_primary"]
+        image.focal_x = item["focal_x"]
+        image.focal_y = item["focal_y"]
+        image.save()
+        if item["id"] is not None:
+            retained_ids.add(image.pk)
+
+    for image in existing_images:
+        if image.pk not in retained_ids:
+            old_file_names.add(image.image.name)
+            image.delete()
+
+    if service.thumbnail:
+        old_file_names.add(service.thumbnail.name)
+        service.thumbnail = None
+        service.save(update_fields=["thumbnail"])
+    schedule_file_cleanup(old_file_names)
+
+
 class VendorServicesAPI(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -264,7 +609,7 @@ class VendorServicesAPI(APIView):
         vendor, error = require_vendor(request)
         if error is not None:
             return error
-        services = Service.objects.filter(vendor=vendor).order_by("-date")
+        services = Service.objects.filter(vendor=vendor).prefetch_related("images").order_by("-date")
         return Response(ServiceSerializer(services, many=True).data)
 
     def post(self, request):
@@ -272,7 +617,7 @@ class VendorServicesAPI(APIView):
         if error is not None:
             return error
         requested_status = request.data.get("status", "Draft")
-        if requested_status == "Published" and not vendor.is_verified:
+        if requested_status == "Published" and vendor.verification_status != "Verified":
             return Response(
                 {"detail": "Your vendor account is not verified. Services can be listed after your account is verified."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -280,6 +625,7 @@ class VendorServicesAPI(APIView):
         category = request.data.get("category") or request.data.get("category_id") or ""
         if isinstance(category, str) and category:
             category = category.strip()
+            category = persist_service_category(category)
 
         service = Service(
             vendor=vendor,
@@ -291,14 +637,14 @@ class VendorServicesAPI(APIView):
             service_type=request.data.get("service_type", "Store"),
             status=request.data.get("status", "Draft"),
         )
-        if "thumbnail" in request.FILES:
-            service.thumbnail = request.FILES["thumbnail"]
         if not service.title:
             return Response({"title": ["Title is required."]}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            service.full_clean(exclude=["slug"])
-            service.save()
-        except Exception as exc:
+            with transaction.atomic():
+                service.full_clean(exclude=["slug"])
+                service.save()
+                save_service_photos(service, request)
+        except DjangoValidationError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(ServiceSerializer(service).data, status=status.HTTP_201_CREATED)
 
@@ -308,7 +654,7 @@ class VendorServicesAPI(APIView):
             return error
         service = get_object_or_404(Service, sid=sid, vendor=vendor)
         requested_status = request.data.get("status", service.status)
-        if requested_status == "Published" and not vendor.is_verified:
+        if requested_status == "Published" and vendor.verification_status != "Verified":
             return Response(
                 {"detail": "Your vendor account is not verified. Services can be listed after your account is verified."},
                 status=status.HTTP_403_FORBIDDEN,
@@ -320,13 +666,14 @@ class VendorServicesAPI(APIView):
             category = request.data.get("category") or request.data.get("category_id") or ""
             if isinstance(category, str) and category:
                 category = category.strip()
+                category = persist_service_category(category)
             service.category = category
-        if "thumbnail" in request.FILES:
-            service.thumbnail = request.FILES["thumbnail"]
         try:
-            service.full_clean(exclude=["slug"])
-            service.save()
-        except Exception as exc:
+            with transaction.atomic():
+                service.full_clean(exclude=["slug"])
+                service.save()
+                save_service_photos(service, request)
+        except DjangoValidationError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(ServiceSerializer(service).data)
 
@@ -346,9 +693,9 @@ class VendorBookingsAPI(APIView):
         vendor, error = require_vendor(request)
         if error is not None:
             return error
-        bookings = Booking.objects.filter(service__vendor=vendor).select_related(
+        bookings = visible_bookings(Booking.objects.filter(service__vendor=vendor)).select_related(
             "customer", "service"
-        ).order_by("-date", "-scheduled_date", "-scheduled_time")
+        ).prefetch_related("service__images").order_by("-date", "-scheduled_date", "-scheduled_time")
         booking_status = request.query_params.get("booking_status")
         if booking_status and booking_status != "All":
             bookings = bookings.filter(booking_status=booking_status)
@@ -359,6 +706,8 @@ class VendorBookingsAPI(APIView):
         if error is not None:
             return error
         booking = get_object_or_404(Booking, bid=bid, service__vendor=vendor)
+        if booking.payment_method == "Khalti" and booking.payment_status != "Paid":
+            return Response({"detail": "The booking is not available until its Khalti payment is complete."}, status=status.HTTP_404_NOT_FOUND)
         if action == "confirm" and booking.booking_status == "Pending":
             booking.booking_status = "Confirmed"
             create_booking_notification(
@@ -477,7 +826,7 @@ class VendorDashboardAPI(APIView):
         if error is not None:
             return error
         services = Service.objects.filter(vendor=vendor)
-        bookings = Booking.objects.filter(service__vendor=vendor)
+        bookings = visible_bookings(Booking.objects.filter(service__vendor=vendor))
         status_data = list(bookings.values("booking_status").annotate(total=Count("id")).order_by("booking_status"))
         paid_bookings = bookings.filter(payment_status="Paid", booking_status="Completed")
         total_earned = paid_bookings.aggregate(total=Sum("vendor_amount"))["total"] or 0
@@ -503,7 +852,6 @@ class VendorDashboardAPI(APIView):
             "average_rating": round(float(rating), 1),
             "total_reviews": ServiceReview.objects.filter(service__vendor=vendor, active=True).count(),
             "verification_status": vendor.verification_status,
-            "is_verified": vendor.is_verified,
             "booking_status": [
                 {"label": item["booking_status"], "value": item["total"]}
                 for item in status_data
@@ -512,7 +860,12 @@ class VendorDashboardAPI(APIView):
 
 
 def get_vendor_finance_stats(vendor_obj):
-    paid_bookings = Booking.objects.filter(service__vendor=vendor_obj, payment_status="Paid")
+    paid_bookings = Booking.objects.filter(
+        service__vendor=vendor_obj,
+        payment_status="Paid",
+    ).exclude(
+        booking_status__in=["Cancelled", "Declined"],
+    )
     totals = paid_bookings.aggregate(
         gross=Sum("total"),
         commission=Sum("commission_amount"),
@@ -571,7 +924,7 @@ class VendorPayoutsAPI(APIView):
         vendor, error = require_vendor(request)
         if error is not None:
             return error
-        if not vendor.is_verified:
+        if vendor.verification_status != "Verified":
             return Response({"detail": "Vendor verification is required before requesting a payout."}, status=status.HTTP_403_FORBIDDEN)
         
         try:
@@ -651,28 +1004,101 @@ class VendorProfileAPI(APIView):
 
     def get(self, request):
         vendor = current_vendor(request)
-        data = VendorSerializer(vendor).data
-        data["address"] = getattr(getattr(request.user, "profile", None), "address", "")
-        return Response(data)
+        return Response(VendorSerializer(vendor).data)
 
     def patch(self, request):
         vendor = current_vendor(request)
         resubmitting = vendor.verification_status == "Rejected"
         store_name = (request.data.get("store_name") or vendor.store_name or "").strip()
+        image = request.FILES.get("image")
         document = request.FILES.get("document")
+        validate_image_upload(image, "image")
+        validate_vendor_document_upload(document)
         if not store_name:
             return Response({"store_name": ["Store name is required."]}, status=status.HTTP_400_BAD_REQUEST)
         has_real_document = vendor.document and vendor.document.name != "default-document.jpg"
-        if not vendor.is_verified and not document and not has_real_document:
+        if vendor.verification_status != "Verified" and not document and not has_real_document:
             return Response({"document": ["Verification certificate is required."]}, status=status.HTTP_400_BAD_REQUEST)
+        schedule_fields = ("opening_time", "closing_time", "operating_days")
+        schedule_updated = any(field in request.data for field in schedule_fields)
+        if schedule_updated:
+            opening_value = request.data.get("opening_time", vendor.opening_time)
+            closing_value = request.data.get("closing_time", vendor.closing_time)
+            opening_time = parse_optional_time(opening_value)
+            closing_time = parse_optional_time(closing_value)
+            if opening_value not in (None, "") and opening_time is None:
+                return Response(
+                    {"opening_time": ["Enter a valid opening time."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if closing_value not in (None, "") and closing_time is None:
+                return Response(
+                    {"closing_time": ["Enter a valid closing time."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            operating_days = parse_operating_days(
+                request.data.get("operating_days", vendor.operating_days),
+            )
+            if operating_days is None:
+                return Response(
+                    {"operating_days": ["Choose valid days of the week."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if (opening_time is None) != (closing_time is None):
+                message = "Set both opening and closing times."
+                return Response(
+                    {"opening_time": [message], "closing_time": [message]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if opening_time is None and operating_days:
+                message = "Set opening and closing times for the selected days."
+                return Response(
+                    {"opening_time": [message], "closing_time": [message]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if opening_time is not None and not operating_days:
+                return Response(
+                    {"operating_days": ["Select at least one open day."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if vendor.verification_status == "Verified":
+            has_changes = image is not None or document is not None
+            for field in ("store_name", "description", "email", "country", "city"):
+                if field not in request.data:
+                    continue
+                value = store_name if field == "store_name" else request.data.get(field)
+                if (value or "") != (getattr(vendor, field) or ""):
+                    has_changes = True
+                    break
+            if not has_changes and "address" in request.data:
+                profile = ProfileModel.objects.filter(user=request.user).only("address").first()
+                has_changes = (request.data.get("address") or "") != (
+                    (profile.address if profile else "") or ""
+                )
+            if not has_changes and schedule_updated:
+                current_days = parse_operating_days(vendor.operating_days)
+                has_changes = (
+                    opening_time != vendor.opening_time
+                    or closing_time != vendor.closing_time
+                    or operating_days != current_days
+                )
+            if not has_changes:
+                return Response(
+                    {"detail": "There are no profile changes to submit."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         vendor.store_name = store_name
         for field in ("store_name", "description", "email", "country", "city"):
             if field in request.data:
                 setattr(vendor, field, request.data[field])
-        if "image" in request.FILES:
-            vendor.image = request.FILES["image"]
-        if "document" in request.FILES:
-            vendor.document = request.FILES["document"]
+        if schedule_updated:
+            vendor.opening_time = opening_time
+            vendor.closing_time = closing_time
+            vendor.operating_days = operating_days
+        if image:
+            vendor.image = image
+        if document:
+            vendor.document = document
         if resubmitting:
             vendor.verification_status = "Pending"
             vendor.verified_at = None
@@ -681,21 +1107,24 @@ class VendorProfileAPI(APIView):
             profile, _ = ProfileModel.objects.get_or_create(user=request.user)
             profile.address = request.data["address"]
             profile.save(update_fields=["address"])
-        data = VendorSerializer(vendor).data
-        data["address"] = getattr(getattr(request.user, "profile", None), "address", "")
-        return Response(data)
+        return Response(VendorSerializer(vendor).data)
 
 
 class ServiceDetailAPI(APIView):
     def get(self, request, slug):
-        service = get_object_or_404(Service, slug=slug, status="Published", vendor__is_verified=True)
+        service = get_object_or_404(
+            Service.objects.prefetch_related("images"),
+            slug=slug,
+            status="Published",
+            vendor__verification_status="Verified",
+        )
         serializer = ServiceSerializer(service)
         return Response(serializer.data)
 
 
 class VendorsAPI(APIView):
     def get(self, request):
-        vendors = VendorModel.objects.filter(is_verified=True).order_by("store_name")
+        vendors = VendorModel.objects.filter(verification_status="Verified").order_by("store_name")
         serializer = PublicVendorSerializer(vendors, many=True)
         return Response(serializer.data)
 
@@ -704,14 +1133,14 @@ class PendingVendorsAPI(APIView):
     permission_classes = [IsAdminUser]
 
     def get(self, request):
-        vendors = VendorModel.objects.filter(is_verified=False).order_by("-date")
+        vendors = VendorModel.objects.exclude(verification_status="Verified").order_by("-date")
         serializer = VendorSerializer(vendors, many=True)
         return Response(serializer.data)
 
 
 class VendorDetailAPI(APIView):
     def get(self, request, slug):
-        vendor = get_object_or_404(VendorModel, slug=slug, is_verified=True)
+        vendor = get_object_or_404(VendorModel, slug=slug, verification_status="Verified")
         serializer = PublicVendorSerializer(vendor)
         return Response(serializer.data)
 
@@ -724,7 +1153,6 @@ class VendorVerificationAPI(APIView):
         action = (request.data.get("action") or "verify").lower()
 
         if action in ["verify", "approved", "accept"]:
-            vendor.is_verified = True
             vendor.verification_status = "Verified"
             vendor.verified_at = timezone.now()
             create_user_notification(
@@ -733,7 +1161,6 @@ class VendorVerificationAPI(APIView):
                 notification_type="General",
             )
         elif action in ["reject", "decline", "deny"]:
-            vendor.is_verified = False
             vendor.verification_status = "Rejected"
             vendor.verified_at = None
             create_user_notification(
@@ -744,15 +1171,49 @@ class VendorVerificationAPI(APIView):
         else:
             return Response({"error": "action must be verify or reject."}, status=status.HTTP_400_BAD_REQUEST)
 
-        vendor.save(update_fields=["is_verified", "verification_status", "verified_at"])
+        vendor.save(update_fields=["verification_status", "verified_at"])
 
         return Response({
             "id": vendor.id,
             "store_name": vendor.store_name,
-            "is_verified": vendor.is_verified,
             "verification_status": vendor.verification_status,
             "verified_at": vendor.verified_at,
         })
+
+
+def create_customer_booking(customer, data):
+    payload = data.copy()
+    payload["customer_id"] = customer.pk
+    if "service" in payload and "service_id" not in payload:
+        payload["service_id"] = payload.pop("service")
+    if "notes" in payload and "note" not in payload:
+        payload["note"] = payload.pop("notes")
+
+    serializer = BookingSerializer(data=payload)
+    if not serializer.is_valid():
+        return None, Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    service = serializer.validated_data["service"]
+    selected_type = serializer.validated_data.get("service_type", "Store")
+    available_types = {"Home", "Store"} if service.service_type == "Both" else {service.service_type}
+    if selected_type not in available_types:
+        return None, Response(
+            {"service_type": [f"This service is only available for {service.service_type.lower()} visits."]},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    booking = serializer.save()
+    booking.total = booking.service.effective_price
+    booking.save(update_fields=["total", "commission_amount", "vendor_amount", "commission_rate"])
+    return booking, None
+
+
+def discard_unpaid_booking(booking):
+    with transaction.atomic():
+        booking = Booking.objects.select_for_update().filter(pk=booking.pk).exclude(payment_status="Paid").first()
+        if booking:
+            Notification.objects.filter(booking=booking).delete()
+            booking.delete()
 
 
 class BookingsAPI(APIView):
@@ -762,7 +1223,9 @@ class BookingsAPI(APIView):
             return error
         if bid is not None:
             return Response({"detail": "Use POST to cancel a booking."}, status=status.HTTP_405_METHOD_NOT_ALLOWED)
-        bookings = Booking.objects.filter(customer=request.user).select_related("customer", "service", "service__vendor").order_by("-date", "-scheduled_date", "-scheduled_time")
+        bookings = visible_bookings(Booking.objects.filter(customer=customer)).select_related(
+            "customer", "service", "service__vendor"
+        ).prefetch_related("service__images").order_by("-date", "-scheduled_date", "-scheduled_time")
         booking_status = request.query_params.get("booking_status")
         if booking_status and booking_status != "All":
             bookings = bookings.filter(booking_status=booking_status)
@@ -774,56 +1237,56 @@ class BookingsAPI(APIView):
         if error is not None:
             return error
         if bid is not None:
-            booking = get_object_or_404(Booking, bid=bid, customer=request.user)
+            booking = get_object_or_404(Booking, bid=bid, customer=customer)
             if booking.booking_status not in {"Pending", "Confirmed"}:
                 return Response(
                     {"detail": "Only pending or confirmed bookings can be cancelled."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            booking.booking_status = "Cancelled"
-            booking.save(update_fields=["booking_status", "updated"])
-            create_user_notification(
-                booking.service.vendor.user if booking.service and booking.service.vendor else None,
-                f"Booking {booking.bid} was cancelled by the customer.",
-                notification_type="Booking",
-                booking=booking,
-            )
-            return Response(BookingSerializer(booking).data)
-        payload = request.data.copy()
-        payload["customer_id"] = request.user.pk
-        if "service" in payload and "service_id" not in payload:
-            payload["service_id"] = payload.pop("service")
-        if "notes" in payload and "note" not in payload:
-            payload["note"] = payload.pop("notes")
-        serializer = BookingSerializer(data=payload)
-        if serializer.is_valid():
-            service = serializer.validated_data.get("service")
-            if service is not None:
-                selected_type = serializer.validated_data.get("service_type", "Store")
-                available_types = {"Home", "Store"} if service.service_type == "Both" else {service.service_type}
-                if selected_type not in available_types:
-                    return Response(
-                        {"service_type": [f"This service is only available for {service.service_type.lower()} visits."]},
-                        status=status.HTTP_400_BAD_REQUEST,
+            with transaction.atomic():
+                booking = Booking.objects.select_for_update().select_related("service__vendor").get(pk=booking.pk)
+                booking.booking_status = "Cancelled"
+                if booking.payment_status == "Paid":
+                    booking.payment_status = "Refunded"
+                    booking.commission_amount = Decimal("0.00")
+                    booking.vendor_amount = Decimal("0.00")
+                booking.save(update_fields=["booking_status", "payment_status", "commission_amount", "vendor_amount", "updated"])
+                create_user_notification(
+                    booking.service.vendor.user if booking.service and booking.service.vendor else None,
+                    f"Booking {booking.bid} was cancelled by the customer.",
+                    notification_type="Booking",
+                    booking=booking,
+                )
+                if booking.payment_status == "Refunded":
+                    create_user_notification(
+                        booking.customer,
+                        f"Your payment of Rs. {booking.total:.2f} for booking {booking.bid} was marked for refund.",
+                        notification_type="Payment",
+                        booking=booking,
                     )
-            booking = serializer.save()
-            booking.total = booking.service.effective_price
-            booking.save(update_fields=["total", "commission_amount", "vendor_amount", "commission_rate"])
-            vendor_user = booking.service.vendor.user if booking.service and booking.service.vendor else None
-            create_booking_notification(
-                vendor_user,
-                booking,
-                f"New booking received for {booking.service.title}. Please confirm the appointment.",
-                vendor_type="New Order",
+            return Response(BookingSerializer(booking).data)
+        if request.data.get("payment_method") != "COD":
+            return Response(
+                {"payment_method": ["Use Khalti checkout to create an online payment booking."]},
+                status=status.HTTP_400_BAD_REQUEST,
             )
-            return Response(BookingSerializer(booking).data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        booking, error = create_customer_booking(customer, request.data)
+        if error is not None:
+            return error
+        vendor_user = booking.service.vendor.user if booking.service and booking.service.vendor else None
+        create_booking_notification(
+            vendor_user,
+            booking,
+            f"New booking received for {booking.service.title}. Please confirm the appointment.",
+            vendor_type="New Order",
+        )
+        return Response(BookingSerializer(booking).data, status=status.HTTP_201_CREATED)
 
 
 class ReviewsAPI(APIView):
     def get(self, request, slug):
         service = get_object_or_404(Service.objects.filter(Q(slug=slug) | Q(sid=slug)).distinct())
-        reviews = service.reviews.filter(active=True).select_related("user", "service")
+        reviews = service.reviews.filter(active=True).select_related("user", "service").prefetch_related("service__images")
         serializer = ServiceReviewSerializer(reviews, many=True)
         return Response(serializer.data)
 
@@ -837,8 +1300,8 @@ class ReviewsAPI(APIView):
             customer=request.user,
             service=service,
         )
-        if booking.booking_status not in {"Completed", "Confirmed"}:
-            return Response({"detail": "Only completed or confirmed bookings can be reviewed."}, status=status.HTTP_400_BAD_REQUEST)
+        if booking.booking_status != "Completed":
+            return Response({"detail": "Only completed bookings can be reviewed."}, status=status.HTTP_400_BAD_REQUEST)
         if ServiceReview.objects.filter(booking=booking).exists():
             return Response({"detail": "This booking has already been reviewed."}, status=status.HTTP_400_BAD_REQUEST)
         review = ServiceReview.objects.create(
@@ -874,17 +1337,15 @@ def create_user_notification(user, message, notification_type="General", booking
 
 
 def create_booking_notification(user, booking, message, *, notification_type="Booking", vendor_type=None):
-    if user is None or booking is None:
+    if booking is None:
         return None
-    if not getattr(user, "is_authenticated", False) and user.pk is None:
-        return None
-    notification = Notification.objects.create(
-        user=user,
-        message=message,
+    notification = create_user_notification(
+        user,
+        message,
         notification_type=notification_type,
         booking=booking,
     )
-    if vendor_type:
+    if notification is not None and vendor_type:
         notification.message = f"{vendor_type}: {message}"
         notification.save(update_fields=["message"])
     return notification
@@ -973,8 +1434,8 @@ class AdminDashboardAPI(APIView):
     def get(self, request):
         total_services = Service.objects.count()
         total_vendors = VendorModel.objects.count()
-        verified_vendors = VendorModel.objects.filter(is_verified=True).count()
-        pending_vendors = VendorModel.objects.filter(is_verified=False).count()
+        verified_vendors = VendorModel.objects.filter(verification_status="Verified").count()
+        pending_vendors = VendorModel.objects.exclude(verification_status="Verified").count()
         total_bookings = Booking.objects.count()
         total_revenue = Booking.objects.filter(payment_status="Paid").aggregate(total=Sum("total"))["total"] or 0
         total_platform_commission = Booking.objects.filter(payment_status="Paid").aggregate(total=Sum("commission_amount"))["total"] or 0
@@ -1012,7 +1473,7 @@ class AdminDashboardAPI(APIView):
                     "email": vendor.email,
                     "verification_status": vendor.verification_status,
                 }
-                for vendor in VendorModel.objects.filter(is_verified=False).order_by("-date")[:5]
+                for vendor in VendorModel.objects.exclude(verification_status="Verified").order_by("-date")[:5]
             ],
         })
 
@@ -1021,14 +1482,45 @@ class KhaltiInitiateAPI(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
+        customer, error = require_customer(request)
+        if error is not None:
+            return error
+
         booking_id = request.data.get("booking_id")
+        booking = None
+        if booking_id:
+            booking = get_object_or_404(Booking, id=booking_id, customer=customer)
+            if booking.payment_method != "Khalti":
+                return Response(
+                    {"error": "Only online payment bookings can use Khalti checkout."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        if not booking_id:
-            return Response({"error": "booking_id is required."}, status=status.HTTP_400_BAD_REQUEST)
+        secret_key = str(getattr(settings, "KHALTI_SECRET_KEY", "") or "").strip()
+        if not secret_key:
+            if booking is not None:
+                discard_unpaid_booking(booking)
+            return Response(
+                {
+                    "error": "Khalti is unavailable. No booking was saved. Please use cash on service for now or try again later."
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
-        booking = get_object_or_404(Booking, id=booking_id, customer=request.user)
+        if booking is None:
+            booking_data = request.data.copy()
+            booking_data["payment_method"] = "Khalti"
+            booking, error = create_customer_booking(customer, booking_data)
+            if error is not None:
+                return error
+
+        if booking.payment_status == "Paid":
+            return Response({"error": "This booking is already paid."}, status=status.HTTP_400_BAD_REQUEST)
+        if booking.booking_status in {"Cancelled", "Declined"}:
+            return Response({"error": "Payment cannot be initiated for a cancelled or declined booking."}, status=status.HTTP_400_BAD_REQUEST)
         amount_value = booking.total
         if amount_value <= 0:
+            discard_unpaid_booking(booking)
             return Response({"error": "The booking has no payable amount."}, status=status.HTTP_400_BAD_REQUEST)
 
         payload = {
@@ -1044,12 +1536,6 @@ class KhaltiInitiateAPI(APIView):
             },
         }
 
-        secret_key = str(getattr(settings, "KHALTI_SECRET_KEY", "") or "").strip()
-        if not secret_key:
-            return Response(
-                {"error": "Khalti is not configured. Set the KHALTI_SECRET_KEY in your .env or OS environment and restart Django before paying."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         url = getattr(settings, "KHALTI_BASE_URL", "https://dev.khalti.com/api/v2/") + "epayment/initiate/"
 
         req = urllib_request.Request(
@@ -1064,21 +1550,39 @@ class KhaltiInitiateAPI(APIView):
         )
 
         try:
-            with urllib_request.urlopen(req) as res:
+            with urllib_request.urlopen(req, timeout=15) as res:
                 response_data = json.loads(res.read().decode("utf-8"))
-        except Exception as exc:
-            return Response({"error": f"Khalti request failed: {str(exc)}"}, status=status.HTTP_400_BAD_REQUEST)
+        except (URLError, TimeoutError, OSError, json.JSONDecodeError, UnicodeDecodeError):
+            discard_unpaid_booking(booking)
+            return Response(
+                {
+                    "error": "Khalti could not start your payment. No booking was saved. Please use cash on service for now or try again later."
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        payment_url = response_data.get("payment_url") if isinstance(response_data, dict) else None
+        pidx = response_data.get("pidx") if isinstance(response_data, dict) else None
+        if not isinstance(payment_url, str) or not payment_url or not isinstance(pidx, str) or not pidx:
+            discard_unpaid_booking(booking)
+            return Response(
+                {
+                    "error": "Khalti could not start your payment. No booking was saved. Please use cash on service for now or try again later."
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
         booking.payment_method = "Khalti"
         booking.payment_status = "Processing"
-        booking.khalti_pidx = response_data.get("pidx")
+        booking.khalti_pidx = pidx
         booking.khalti_txn_id = response_data.get("purchase_order_id")
         booking.save(update_fields=["payment_method", "payment_status", "khalti_pidx", "khalti_txn_id", "commission_rate", "commission_amount", "vendor_amount", "updated"])
 
         return Response({
             "message": "Payment started.",
-            "payment_url": response_data.get("payment_url"),
-            "pidx": response_data.get("pidx"),
+            "payment_url": payment_url,
+            "pidx": pidx,
+            "bid": booking.bid,
             "amount": amount_value,
         })
 
@@ -1116,33 +1620,104 @@ class KhaltiCallbackAPI(APIView):
         )
 
         try:
-            with urllib_request.urlopen(req) as res:
+            with urllib_request.urlopen(req, timeout=15) as res:
                 data = json.loads(res.read().decode("utf-8"))
-        except Exception as exc:
+        except Exception:
+            return self.frontend_redirect(False, purchase_order_id)
+
+        if not isinstance(data, dict) or data.get("pidx") != pidx:
             return self.frontend_redirect(False, purchase_order_id)
 
         status_name = data.get("status")
         if status_name == "Completed":
-            booking = Booking.objects.filter(khalti_pidx=pidx).first()
-            if booking:
-                booking.payment_status = "Paid"
-                booking.khalti_txn_id = data.get("transaction", {}).get("txnId") or booking.khalti_txn_id
-                booking.save()
+            with transaction.atomic():
+                booking = (
+                    Booking.objects.select_for_update()
+                    .select_related("customer", "service", "service__vendor", "service__vendor__user")
+                    .filter(khalti_pidx=pidx)
+                    .first()
+                )
+                try:
+                    paid_amount = int(data.get("total_amount"))
+                except (TypeError, ValueError):
+                    return self.frontend_redirect(False, purchase_order_id)
+                expected_order_id = f"booking-{booking.id}" if booking else None
+                if (
+                    booking is None
+                    or paid_amount != int(booking.total * 100)
+                    or (purchase_order_id and purchase_order_id != expected_order_id)
+                ):
+                    return self.frontend_redirect(False, purchase_order_id)
+                if booking.payment_status != "Paid":
+                    booking.payment_status = "Paid"
+                    transaction_data = data.get("transaction")
+                    booking.khalti_txn_id = (
+                        data.get("transaction_id")
+                        or (
+                            transaction_data.get("txnId")
+                            if isinstance(transaction_data, dict)
+                            else None
+                        )
+                        or booking.khalti_txn_id
+                    )
+                    booking.save(update_fields=["payment_status", "khalti_txn_id", "updated"])
+                    create_booking_notification(
+                        booking.service.vendor.user if booking.service and booking.service.vendor else None,
+                        booking,
+                        f"New booking received for {booking.service.title}. Please confirm the appointment.",
+                        vendor_type="New Order",
+                    )
+                    create_user_notification(
+                        booking.customer,
+                        f"Your payment of Rs. {booking.total} for {booking.service.title if booking.service else 'your booking'} was successful. "
+                        f"Booking ID: {booking.bid}.",
+                        notification_type="Payment",
+                        booking=booking,
+                    )
+                    create_user_notification(
+                        booking.service.vendor.user if booking.service and booking.service.vendor else None,
+                        f"Payment received for booking {booking.bid}. Your earnings are Rs. {booking.vendor_amount}.",
+                        notification_type="Payment",
+                        booking=booking,
+                    )
+            purchase_order_id = purchase_order_id or data.get("purchase_order_id", "")
+            return self.frontend_redirect(True, purchase_order_id)
+
+        if status_name in {"Expired", "User canceled"}:
+            for booking in Booking.objects.filter(khalti_pidx=pidx, payment_status="Processing"):
+                discard_unpaid_booking(booking)
+        elif status_name == "Refunded":
+            try:
+                refunded_amount = int(data.get("total_amount"))
+            except (TypeError, ValueError):
+                return self.frontend_redirect(False, purchase_order_id)
+            with transaction.atomic():
+                booking = (
+                    Booking.objects.select_for_update()
+                    .select_related("customer", "service", "service__vendor", "service__vendor__user")
+                    .filter(khalti_pidx=pidx)
+                    .first()
+                )
+                if (
+                    booking is None
+                    or refunded_amount != int(booking.total * 100)
+                    or booking.payment_status == "Refunded"
+                ):
+                    return self.frontend_redirect(False, purchase_order_id)
+                booking.payment_status = "Refunded"
+                booking.save(update_fields=["payment_status", "commission_amount", "vendor_amount", "updated"])
                 create_user_notification(
                     booking.customer,
-                    f"Your payment of Rs. {booking.total} for {booking.service.title if booking.service else 'your booking'} was successful. "
-                    f"Booking ID: {booking.bid}.",
+                    f"Your payment of Rs. {booking.total} for booking {booking.bid} was refunded.",
                     notification_type="Payment",
                     booking=booking,
                 )
                 create_user_notification(
                     booking.service.vendor.user if booking.service and booking.service.vendor else None,
-                    f"Payment received for booking {booking.bid}. Your earnings are Rs. {booking.vendor_amount}.",
+                    f"Payment for booking {booking.bid} was refunded.",
                     notification_type="Payment",
                     booking=booking,
                 )
-            purchase_order_id = purchase_order_id or data.get("purchase_order_id", "")
-            return self.frontend_redirect(True, purchase_order_id)
 
         return self.frontend_redirect(False, purchase_order_id or data.get("purchase_order_id", ""))
 
@@ -1197,8 +1772,9 @@ class CustomerDisputeListCreateAPI(APIView):
 
         reason_aliases = {
             "Service Quality": "Service quality issue",
-            "Vendor No Show": "Vendor did not arrive",
+            "Vendor No Show": "Beautician did not arrive",
             "Billing Issue": "Payment issue",
+            "Safety Issue": "Safety issue",
         }
         reason = reason_aliases.get(request.data.get("reason"), request.data.get("reason", "Other"))
         valid_reasons = {value for value, _ in DISPUTE_REASON}
@@ -1316,7 +1892,6 @@ class VendorDisputeResponseAPI(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        old_status = dispute.status
         dispute.vendor_response = vendor_response_text
         dispute.vendor_responded_at = timezone.now()
         dispute.status = "Under Review"
@@ -1389,8 +1964,8 @@ class AdminAnalyticsAPI(APIView):
             },
             "vendor": {
                 "total": VendorModel.objects.count(),
-                "active": VendorModel.objects.filter(is_verified=True).count(),
-                "pending": VendorModel.objects.filter(is_verified=False, verification_status="Pending").count(),
+                "active": VendorModel.objects.filter(verification_status="Verified").count(),
+                "pending": VendorModel.objects.filter(verification_status="Pending").count(),
                 "rejected": VendorModel.objects.filter(verification_status="Rejected").count(),
             },
             "customer": {
@@ -1473,6 +2048,9 @@ class AdminDisputeDetailAPI(APIView):
             return Response({"detail": "No valid fields to update."}, status=status.HTTP_400_BAD_REQUEST)
 
         new_status = dispute.status
+        valid_statuses = {value for value, _ in DISPUTE_STATUS}
+        if "status" in request.data and new_status not in valid_statuses:
+            return Response({"status": ["Choose a valid dispute status."]}, status=status.HTTP_400_BAD_REQUEST)
 
         if new_status in ("Resolved", "Rejected", "Closed") and old_status != new_status:
             dispute.resolved_by = request.user

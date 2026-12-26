@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useState, useEffect } from "react";
 import { listCategories } from "@/api/serviceApi";
 import { ErrorMessage } from "@/components/ErrorMessage";
@@ -12,6 +12,9 @@ const fallbackCategoryArt = [catSpa];
 
 
 export default function Home() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const registrationSuccess = location.state?.registrationSuccess === true;
   const [categories, setCategories] = useState([]);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
   const [categoriesError, setCategoriesError] = useState(null);
@@ -33,8 +36,25 @@ export default function Home() {
     fetchCategories();
   }, []);
 
+  useEffect(() => {
+    if (!registrationSuccess) return undefined;
+
+    const timeoutId = window.setTimeout(() => {
+      navigate(location.pathname, { replace: true, state: null });
+    }, 4000);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [location.pathname, navigate, registrationSuccess]);
+
   return (
     <>
+      {registrationSuccess ? (
+        <div className="gn-container pt-6">
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center text-sm font-semibold text-emerald-700">
+            Account created successfully. You are now logged in.
+          </div>
+        </div>
+      ) : null}
       <section className="relative overflow-hidden bg-transparent text-foreground">
         <div className="relative gn-container grid items-start gap-8 pt-8 pb-0 lg:grid-cols-2 lg:gap-10">
           <div className="relative z-10 max-w-xl">

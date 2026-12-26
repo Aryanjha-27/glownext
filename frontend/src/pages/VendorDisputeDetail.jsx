@@ -6,6 +6,8 @@ import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { disputeApi } from "@/api/disputeApi";
 import { formatDate } from "@/utils/formatDate";
 import { formatPrice } from "@/utils/formatPrice";
+import { FieldError } from "@/components/FieldError";
+import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
 
 export default function VendorDisputeDetail() {
   return (
@@ -25,7 +27,6 @@ function VendorDisputeDetailContent() {
   const [vendorResponseText, setVendorResponseText] = useState("");
   const [isSubmittingResponse, setIsSubmittingResponse] = useState(false);
   const [responseError, setResponseError] = useState(null);
-  const [responseSuccess, setResponseSuccess] = useState(false);
 
 
   const fetchDispute = useCallback(async () => {
@@ -50,13 +51,15 @@ function VendorDisputeDetailContent() {
 
   const handleFormalResponse = async (e) => {
     e.preventDefault();
-    if (!vendorResponseText.trim()) return;
+    if (!vendorResponseText.trim()) {
+      setResponseError({ fieldErrors: { vendor_response: ["Please enter your response."] } });
+      return;
+    }
 
     setIsSubmittingResponse(true);
     setResponseError(null);
     try {
       await disputeApi.vendorRespond(id, { vendor_response: vendorResponseText });
-      setResponseSuccess(true);
       await fetchDispute();
     } catch (err) {
       setResponseError(err);
@@ -111,21 +114,23 @@ function VendorDisputeDetailContent() {
                 </div>
 
                 {!isClosed ? (
-                  <form onSubmit={handleFormalResponse} className="mt-2 space-y-3">
+                  <form onSubmit={handleFormalResponse} onInvalidCapture={(event) => recordInvalidField(event, setResponseError)} className="mt-2 space-y-3">
                     {responseError ? <ErrorMessage error={responseError} /> : null}
-                    {responseSuccess ? (
-                      <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 rounded-lg text-xs">
-                        Statement submitted successfully to the GlowNext admin review board.
-                      </div>
-                    ) : null}
                     <textarea
+                      name="vendor_response"
                       rows={4}
                       value={vendorResponseText}
-                      onChange={(e) => setVendorResponseText(e.target.value)}
+                      aria-invalid={Boolean(responseError?.fieldErrors?.vendor_response)}
+                      aria-describedby={responseError?.fieldErrors?.vendor_response ? "vendor-response-error" : undefined}
+                      onChange={(e) => {
+                        setVendorResponseText(e.target.value);
+                        setResponseError((current) => clearFieldError(current, "vendor_response"));
+                      }}
                       placeholder="Provide your side of the story, appointment records, explanation, or proposed resolution..."
                       className="w-full rounded-xl border border-border bg-background p-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                       required
                     />
+                    <FieldError error={responseError} name="vendor_response" id="vendor-response-error" />
                     <div className="flex justify-end">
                       <button
                         type="submit"

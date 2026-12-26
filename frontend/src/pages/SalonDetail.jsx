@@ -7,6 +7,7 @@ import { RatingStars } from "@/components/RatingStars";
 import { ReviewCard } from "@/components/ReviewCard";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { formatOperatingDays } from "@/utils/formatOperatingDays";
 
 export default function SalonDetail() {
   const { slug } = useParams();
@@ -40,6 +41,8 @@ export default function SalonDetail() {
   const logo = imageUrl(vendor.logo);
   const services = vendor.services ?? [];
   const reviews = vendor.reviews ?? [];
+  const operatingDays = Array.isArray(vendor.operating_days) ? vendor.operating_days : [];
+  const hasOpeningHours = vendor.opening_time && vendor.closing_time && operatingDays.length > 0;
 
   return (
     <div>
@@ -84,13 +87,22 @@ export default function SalonDetail() {
           </p>
         </div>
 
+        {hasOpeningHours ? (
+          <div className="mt-6 max-w-3xl">
+            <h2 className="font-bold text-lg text-foreground">Opening hours</h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {formatOperatingDays(operatingDays)} · {vendor.opening_time.slice(0, 5)}–{vendor.closing_time.slice(0, 5)}
+            </p>
+          </div>
+        ) : null}
+
         <div className="mt-12">
           <h2 className="font-display text-3xl text-foreground">
             Services Offered ({services.length})
           </h2>
 
           {services.length > 0 ? (
-            <div className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {services.map((s) => (
                 <ServiceCard key={String(s.sid)} service={s} />
               ))}

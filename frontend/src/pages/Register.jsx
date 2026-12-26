@@ -1,11 +1,15 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { ErrorMessage } from "@/components/ErrorMessage";
+import { FieldError } from "@/components/FieldError";
+import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
 
 export default function Register() {
   const { register } = useAuth();
-  const mobileRegex = /^(\+977)?[9][6-9]\d{8}$/;
+  const navigate = useNavigate();
+  const mobileRegex = /^(?:\+977[-\s]?)?9[6-8]\d{8}$/;
+
 
   const [form, setForm] = useState({
     full_name: "",
@@ -21,41 +25,45 @@ export default function Register() {
   const [showPassword2, setShowPassword2] = useState(false);
 
   const [busy, setBusy] = useState(false);
-  const [clientError, setClientError] = useState("");
+  const [clientError, setClientError] = useState(null);
   const [apiError, setApiError] = useState(null);
-  const [done, setDone] = useState(false);
 
   const updateField = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
-    setClientError("");
+    setClientError((current) => clearFieldError(current, key));
+    setApiError((current) => clearFieldError(current, key));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setClientError("");
+    setClientError(null);
     setApiError(null);
 
     const normalizedMobile = form.mobile.trim();
 
-    if (!form.full_name.trim() || !form.username.trim() || !form.email.trim() || !normalizedMobile) {
-      setClientError("Please fill out correct fields marked with *.");
+    if (!form.full_name.trim() || !form.email.trim() || !normalizedMobile) {
+      const fieldErrors = {};
+      if (!form.full_name.trim()) fieldErrors.full_name = ["Full name is required."];
+      if (!form.email.trim()) fieldErrors.email = ["Email is required."];
+      if (!normalizedMobile) fieldErrors.mobile = ["Mobile number is required."];
+      setClientError({ fieldErrors });
       return;
     }
 
     if (!mobileRegex.test(normalizedMobile)) {
-      setClientError("Please enter a valid mobile number.");
+      setClientError({ fieldErrors: { mobile: ["Please enter a valid mobile number."] } });
       return;
     }
 
     if (form.password !== form.password2) {
-      setClientError("Passwords do not match. Please check and try again.");
+      setClientError({ fieldErrors: { password2: ["Passwords do not match."] } });
       return;
     }
 
     setBusy(true);
     try {
       await register(form);
-      setDone(true);
+      navigate("/", { state: { registrationSuccess: true } });
     } catch (err) {
       setApiError(err);
     } finally {
@@ -74,21 +82,7 @@ export default function Register() {
           </p>
         </div>
 
-        {done ? (
-          <div className="gn-card mt-8 p-10 text-center border border-border">
-            <div className="size-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-3xl mx-auto mb-4">
-              <i className="fa-solid fa-check" />
-            </div>
-            <h2 className="font-display text-3xl text-foreground">Account Created Successfully!</h2>
-            <p className="mt-3 text-sm text-muted-foreground max-w-md mx-auto">
-              Welcome to Glow Next! You can log in right now. Salon partner accounts will be verified by our team within 24 hours.
-            </p>
-            <Link to="/login" className="gn-btn gn-btn-primary mt-6 inline-block px-8 py-3 text-base">
-              Go to Log In
-            </Link>
-          </div>
-        ) : (
-          <form className="gn-card mt-8 space-y-5 p-8 border border-border" onSubmit={handleSubmit}>
+        <form className="gn-card mt-8 space-y-5 p-8 border border-border" onSubmit={handleSubmit} onInvalidCapture={(event) => recordInvalidField(event, setClientError)}>
             <div>
               <label className="gn-label block font-semibold mb-2">
                 I want to join as: <span className="text-red-500">*</span>
@@ -117,6 +111,7 @@ export default function Register() {
                   <i className="fa-solid fa-store mr-2" /> Salon / Artist
                 </button>
               </div>
+              <FieldError error={clientError ?? apiError} name="user_type" id="user-type-error" />
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -126,12 +121,16 @@ export default function Register() {
                 </label>
                 <input
                   id="full_name"
+                  name="full_name"
                   required
                   placeholder="e.g. Aryan Jha"
                   value={form.full_name}
+                  aria-invalid={Boolean(clientError?.fieldErrors?.full_name || apiError?.fieldErrors?.full_name)}
+                  aria-describedby={clientError?.fieldErrors?.full_name || apiError?.fieldErrors?.full_name ? "register-name-error" : undefined}
                   onChange={(e) => updateField("full_name", e.target.value)}
                   className="gn-input mt-1.5 w-full"
                 />
+                <FieldError error={clientError ?? apiError} name="full_name" id="register-name-error" />
               </div>
               <div>
                 <label className="gn-label" htmlFor="username">
@@ -139,11 +138,15 @@ export default function Register() {
                 </label>
                 <input
                   id="username"
+                  name="username"
                   placeholder="aryan_jha"
                   value={form.username}
+                  aria-invalid={Boolean(clientError?.fieldErrors?.username || apiError?.fieldErrors?.username)}
+                  aria-describedby={clientError?.fieldErrors?.username || apiError?.fieldErrors?.username ? "register-username-error" : undefined}
                   onChange={(e) => updateField("username", e.target.value)}
                   className="gn-input mt-1.5 w-full"
                 />
+                <FieldError error={clientError ?? apiError} name="username" id="register-username-error" />
               </div>
             </div>
 
@@ -154,13 +157,17 @@ export default function Register() {
                 </label>
                 <input
                   id="email"
+                  name="email"
                   type="email"
                   required
                   placeholder="aryan@example.com"
                   value={form.email}
+                  aria-invalid={Boolean(clientError?.fieldErrors?.email || apiError?.fieldErrors?.email)}
+                  aria-describedby={clientError?.fieldErrors?.email || apiError?.fieldErrors?.email ? "register-email-error" : undefined}
                   onChange={(e) => updateField("email", e.target.value)}
                   className="gn-input mt-1.5 w-full"
                 />
+                <FieldError error={clientError ?? apiError} name="email" id="register-email-error" />
               </div>
               <div>
                 <label className="gn-label" htmlFor="mobile">
@@ -168,16 +175,19 @@ export default function Register() {
                 </label>
                 <input
                   id="mobile"
+                  name="mobile"
                   type="tel"
                   required
-                  pattern="^(\\+977)?[9][6-9]\\d{8}$"
                   inputMode="numeric"
-                  maxLength={13}
+                  maxLength={15}
                   placeholder="9800000000"
                   value={form.mobile}
+                  aria-invalid={Boolean(clientError?.fieldErrors?.mobile || apiError?.fieldErrors?.mobile)}
+                  aria-describedby={clientError?.fieldErrors?.mobile || apiError?.fieldErrors?.mobile ? "register-mobile-error" : undefined}
                   onChange={(e) => updateField("mobile", e.target.value.replace(/\s+/g, ""))}
                   className="gn-input mt-1.5 w-full"
                 />
+                <FieldError error={clientError ?? apiError} name="mobile" id="register-mobile-error" />
               </div>
             </div>
 
@@ -189,11 +199,14 @@ export default function Register() {
                 <div className="relative mt-1.5">
                   <input
                     id="password"
+                    name="password"
                     type={showPassword ? "text" : "password"}
                     required
                     placeholder="Enter a password"
                     autoComplete="new-password"
                     value={form.password}
+                    aria-invalid={Boolean(clientError?.fieldErrors?.password || apiError?.fieldErrors?.password)}
+                    aria-describedby={clientError?.fieldErrors?.password || apiError?.fieldErrors?.password ? "register-password-error" : undefined}
                     onChange={(e) => updateField("password", e.target.value)}
                     className="gn-input w-full pr-10"
                   />
@@ -206,6 +219,7 @@ export default function Register() {
                     <i className={showPassword ? "fa-solid fa-eye-slash" : "fa-solid fa-eye"} />
                   </button>
                 </div>
+                <FieldError error={clientError ?? apiError} name="password" id="register-password-error" />
               </div>
 
               <div>
@@ -215,11 +229,14 @@ export default function Register() {
                 <div className="relative mt-1.5">
                   <input
                     id="password2"
+                    name="password2"
                     type={showPassword2 ? "text" : "password"}
                     required
                     placeholder="Re-enter password"
                     autoComplete="new-password"
                     value={form.password2}
+                    aria-invalid={Boolean(clientError?.fieldErrors?.password2 || apiError?.fieldErrors?.password2)}
+                    aria-describedby={clientError?.fieldErrors?.password2 || apiError?.fieldErrors?.password2 ? "register-password2-error" : undefined}
                     onChange={(e) => updateField("password2", e.target.value)}
                     className="gn-input w-full pr-10"
                   />
@@ -232,15 +249,9 @@ export default function Register() {
                     <i className={showPassword2 ? "fa-solid fa-eye-slash" : "fa-solid fa-eye"} />
                   </button>
                 </div>
+                <FieldError error={clientError ?? apiError} name="password2" id="register-password2-error" />
               </div>
             </div>
-
-            {clientError ? (
-              <div className="p-3.5 text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-950/40 rounded-xl border border-red-200">
-                <i className="fa-solid fa-triangle-exclamation mr-1.5" />
-                {clientError}
-              </div>
-            ) : null}
 
             {apiError ? <ErrorMessage error={apiError} /> : null}
 
@@ -258,8 +269,7 @@ export default function Register() {
                 Log In
               </Link>
             </p>
-          </form>
-        )}
+        </form>
       </div>
     </div>
   );

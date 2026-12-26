@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { disputeApi } from "@/api/disputeApi";
 import { formatDate } from "@/utils/formatDate";
 import { formatPrice } from "@/utils/formatPrice";
+import { getDisputeStatusClass } from "@/utils/disputeStatus";
 
 export default function VendorDisputes() {
   return (
@@ -37,24 +38,6 @@ function VendorDisputesContent() {
   useEffect(() => {
     fetchDisputes();
   }, [fetchDisputes]);
-
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case "Open":
-        return "bg-amber-100 text-amber-800 border-amber-300";
-      case "Under Review":
-        return "bg-blue-100 text-blue-800 border-blue-300";
-      case "Waiting for Vendor":
-        return "bg-purple-100 text-purple-800 border-purple-300";
-      case "Resolved":
-        return "bg-emerald-100 text-emerald-800 border-emerald-300";
-      case "Rejected":
-      case "Closed":
-        return "bg-slate-100 text-slate-700 border-slate-300";
-      default:
-        return "bg-gray-100 text-gray-800 border-gray-300";
-    }
-  };
 
   return (
     <div className="gn-container py-12">
@@ -99,7 +82,7 @@ function VendorDisputesContent() {
                     <span className="font-mono text-xs font-semibold text-muted-foreground">
                       #{d.did || d.id}
                     </span>
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${getStatusBadge(d.status)}`}>
+                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${getDisputeStatusClass(d.status)}`}>
                       {d.status}
                     </span>
                     {d.status === "Waiting for Vendor" && !d.vendor_response ? (

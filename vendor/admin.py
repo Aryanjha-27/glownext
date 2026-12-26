@@ -1,5 +1,7 @@
 from django.contrib import admin
 from django.utils import timezone
+from django.utils.html import format_html
+from django.utils.text import Truncator
 from vendor import models as vendor_models
 class DisputeAdmin(admin.ModelAdmin):
 
@@ -22,6 +24,7 @@ class DisputeAdmin(admin.ModelAdmin):
         "date",
         "updated",
         "resolved_by",
+        "resolved_at",
     )
     list_filter = ("status", "reason", "date", "vendor")
     search_fields = (
@@ -33,11 +36,10 @@ class DisputeAdmin(admin.ModelAdmin):
     ordering = ("-date",)
     list_per_page = 25
 
-    readonly_fields = (
-        "did",
-        "date",
-        "updated",
-        "vendor_responded_at",
+    readonly_fields = tuple(
+        field.name
+        for field in vendor_models.Dispute._meta.fields
+        if field.name not in {"status", "admin_response", "resolution"}
     )
 
     fieldsets = (
@@ -62,17 +64,19 @@ class DisputeAdmin(admin.ModelAdmin):
 
     actions = ("mark_under_review", "mark_resolved", "mark_rejected", "mark_closed")
 
+    def has_add_permission(self, request):
+        return False
+
     def get_service(self, obj):
         if obj.booking and obj.booking.service:
             return obj.booking.service.title
         return "N/A"
     get_service.short_description = "Service"
 
-    def _change_status(self, request, queryset, new_status, action_label):
+    def _change_status(self, request, queryset, new_status):
         updated = 0
         for dispute in queryset:
             if dispute.status != new_status:
-                old_status = dispute.status
                 dispute.status = new_status
                 if new_status in ("Resolved", "Rejected", "Closed"):
                     dispute.resolved_by = request.user
@@ -82,23 +86,25 @@ class DisputeAdmin(admin.ModelAdmin):
         self.message_user(request, f"{updated} dispute(s) updated to '{new_status}'.")
 
     def mark_under_review(self, request, queryset):
-        self._change_status(request, queryset, "Under Review", "Mark Under Review")
+        self._change_status(request, queryset, "Under Review")
     mark_under_review.short_description = "Mark selected disputes as Under Review"
 
     def mark_resolved(self, request, queryset):
-        self._change_status(request, queryset, "Resolved", "Mark Resolved")
+        self._change_status(request, queryset, "Resolved")
     mark_resolved.short_description = "Mark selected disputes as Resolved"
 
     def mark_rejected(self, request, queryset):
-        self._change_status(request, queryset, "Rejected", "Mark Rejected")
+        self._change_status(request, queryset, "Rejected")
     mark_rejected.short_description = "Mark selected disputes as Rejected"
 
     def mark_closed(self, request, queryset):
-        self._change_status(request, queryset, "Closed", "Mark Closed")
+        self._change_status(request, queryset, "Closed")
     mark_closed.short_description = "Mark selected disputes as Closed"
 
+    def has_delete_permission(self, request, obj=None):
+        return False
+
     def save_model(self, request, obj, form, change):
-       
         if change:
             try:
                 old = vendor_models.Dispute.objects.get(pk=obj.pk)
@@ -106,18 +112,23 @@ class DisputeAdmin(admin.ModelAdmin):
             except vendor_models.Dispute.DoesNotExist:
                 old_status = None
 
-            super().save_model(request, obj, form, change)
-
-            if old_status and old_status != obj.status and obj.status in ("Resolved", "Rejected", "Closed") and not obj.resolved_by:
+            resolved_status = obj.status in ("Resolved", "Rejected", "Closed")
+            status_changed_to_resolved = resolved_status and old_status != obj.status
+            resolution_saved = any(
+                field_name in form.changed_data
+                for field_name in ("admin_response", "resolution")
+            )
+            missing_resolution_metadata = bool(
+                resolved_status or obj.admin_response or obj.resolution
+            ) and (not obj.resolved_by or not obj.resolved_at)
+            if status_changed_to_resolved or resolution_saved or missing_resolution_metadata:
                 obj.resolved_by = request.user
                 obj.resolved_at = timezone.now()
-                obj.save(update_fields=["resolved_by", "resolved_at"])
-        else:
-            super().save_model(request, obj, form, change)
+
+        super().save_model(request, obj, form, change)
 
 
 class VendorAdmin(admin.ModelAdmin):
-
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
         extra_context = {
             **(extra_context or {}),
@@ -131,9 +142,8 @@ class VendorAdmin(admin.ModelAdmin):
         "email",
         "country",
         "city",
-        "document",
+        "document_display",
         "verification_status",
-        "is_verified",
         "vendor_id",
         "date",
     )
@@ -167,6 +177,24 @@ class VendorAdmin(admin.ModelAdmin):
         "document",
     )
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj:
+            fields.append("user")
+        return fields
+
+    @admin.display(description="Document", ordering="document")
+    def document_display(self, obj):
+        if not obj.document:
+            return "No document"
+        filename = obj.document.name.replace("\\", "/").rsplit("/", 1)[-1]
+        return format_html(
+            '<a href="{}" title="{}">{}</a>',
+            obj.document.url,
+            filename,
+            Truncator(filename).chars(36),
+        )
+
     actions = (
         "verify_selected_vendors",
         "reject_selected_vendors",
@@ -176,7 +204,6 @@ class VendorAdmin(admin.ModelAdmin):
     def verify_selected_vendors(self, request, queryset):
         updated = 0
         for vendor in queryset:
-            vendor.is_verified = True
             vendor.verification_status = "Verified"
             vendor.verified_at = timezone.now()
             vendor.save()
@@ -188,23 +215,20 @@ class VendorAdmin(admin.ModelAdmin):
     def reject_selected_vendors(self, request, queryset):
         updated = 0
         for vendor in queryset:
-            vendor.is_verified = False
             vendor.verification_status = "Rejected"
             vendor.verified_at = None
-            vendor.save(update_fields=["is_verified", "verification_status", "verified_at"])
+            vendor.save(update_fields=["verification_status", "verified_at"])
             updated += 1
         self.message_user(request, f"{updated} vendor(s) rejected successfully.")
 
     reject_selected_vendors.short_description = "Reject selected vendors"
 
     def save_model(self, request, obj, form, change):
-        if obj.is_verified:
-            obj.verification_status = "Verified"
+        if obj.verification_status == "Verified":
             if obj.verified_at is None:
                 obj.verified_at = timezone.now()
-        elif obj.verification_status != "Rejected":
-            obj.verification_status = "Pending"
-        obj.verified_at = timezone.now() if obj.is_verified else None
+        else:
+            obj.verified_at = None
         super().save_model(request, obj, form, change)
 
 
@@ -242,6 +266,7 @@ class PayoutAdmin(admin.ModelAdmin):
     )
     readonly_fields = (
         "pid",
+        "vendor",
         "requested_at",
         "processed_at",
         "processed_by",

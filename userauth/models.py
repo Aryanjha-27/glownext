@@ -20,6 +20,7 @@ class user(AbstractUser):
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
+    jwt_invalidated_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return self.email

@@ -1,6 +1,14 @@
+import { useEffect } from "react";
 import { ApiError } from "@/api/apiClient";
+import { useNotifications } from "@/context/notificationContextStore";
+import { FieldError } from "@/components/FieldError";
+import { fieldErrorMessage } from "@/utils/fieldErrors";
+
 function ErrorMessage({ error, onRetry, title }) {
   const apiError = error instanceof ApiError ? error : null;
+  const { notify } = useNotifications();
+  const fieldErrors = apiError?.fieldErrors ?? error?.fieldErrors;
+  const nonFieldError = fieldErrorMessage(fieldErrors, ["non_field_errors", "nonFieldErrors"]);
   const kind = apiError?.kind ?? "unknown";
   const isMissing = kind === "backend_missing";
   const heading =
@@ -16,6 +24,32 @@ function ErrorMessage({ error, onRetry, title }) {
             : "Something went wrong");
   const message =
     error instanceof Error ? error.message : "An unexpected error occurred. Please try again.";
+
+  useEffect(() => {
+    if (!fieldErrors && !apiError?.notificationSent) notify("error", message);
+  }, [apiError?.notificationSent, fieldErrors, message, notify]);
+
+  if (apiError?.notificationSent) {
+    return onRetry ? (
+      <div className="mt-3">
+        <button type="button" onClick={onRetry} className="gn-btn gn-btn-outline">
+          <i className="fa-solid fa-rotate-right" aria-hidden="true" /> Try again
+        </button>
+      </div>
+    ) : null;
+  }
+
+  if (fieldErrors && !nonFieldError) {
+    return onRetry ? (
+      <div className="mt-3">
+        <p className="mb-3 text-sm text-muted-foreground">{message}</p>
+        <button type="button" onClick={onRetry} className="gn-btn gn-btn-outline">
+          <i className="fa-solid fa-rotate-right" aria-hidden="true" /> Try again
+        </button>
+      </div>
+    ) : null;
+  }
+
   return (
     <div
       role="alert"
@@ -39,16 +73,11 @@ function ErrorMessage({ error, onRetry, title }) {
           ) : null}
         </div>
       </div>
-      <p className="max-w-prose text-sm text-muted-foreground">{message}</p>
-      {apiError?.fieldErrors ? (
-        <ul className="list-inside list-disc text-sm text-destructive">
-          {Object.entries(apiError.fieldErrors).map(([field, messages]) => (
-            <li key={field}>
-              <span className="font-semibold">{field}</span>: {messages.join(", ")}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {fieldErrors ? (
+        <FieldError error={{ fieldErrors }} name={["non_field_errors", "nonFieldErrors"]} />
+      ) : (
+        <p className="max-w-prose text-sm text-muted-foreground">{message}</p>
+      )}
       {onRetry && !isMissing ? (
         <button type="button" onClick={onRetry} className="gn-btn gn-btn-outline">
           <i className="fa-solid fa-rotate-right" aria-hidden="true" /> Try again

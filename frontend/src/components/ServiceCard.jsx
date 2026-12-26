@@ -11,7 +11,7 @@ function ServiceCard({ service }) {
     || [service.vendor?.city, service.vendor?.country].filter(Boolean).join(", ");
 
   return (
-    <article className="gn-card group overflow-hidden transition duration-300 hover:-translate-y-1 hover:shadow-[var(--shadow-lift)]">
+    <article className="gn-card group flex h-full flex-col overflow-hidden transition duration-300 hover:-translate-y-1 hover:shadow-[var(--shadow-lift)]">
       <div className="relative">
         <Link to={`/services/${slug}`} className="block">
           {thumb ? (
@@ -21,7 +21,10 @@ function ServiceCard({ service }) {
               loading="lazy"
               width={1024}
               height={768}
-              className="aspect-[4/3] w-full object-cover"
+              className="block aspect-[4/3] w-full object-cover"
+              style={{
+                objectPosition: `${service.thumbnail_focal_x ?? 50}% ${service.thumbnail_focal_y ?? 50}%`,
+              }}
             />
           ) : (
             <div className="grid aspect-[4/3] w-full place-items-center bg-secondary text-secondary-foreground/40">
@@ -38,35 +41,37 @@ function ServiceCard({ service }) {
         </div>
       </div>
 
-      <div className="p-5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+      <div className="flex flex-1 flex-col p-2.5">
+        <div className="flex h-5 items-center justify-between gap-2">
+          <span className="truncate text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
             {service.category_name ?? "Uncategorised"}
           </span>
           <RatingStars rating={service.average_rating} count={service.review_count} />
         </div>
 
-        <h3 className="mt-2 line-clamp-2 text-lg font-bold leading-snug text-foreground">
+        <h3 className="mt-0.5 min-h-6 line-clamp-2 text-base font-bold leading-snug text-foreground">
           <Link to={`/services/${slug}`}>{service.title}</Link>
         </h3>
-        <p className="mt-1 text-sm text-muted-foreground">by {service.vendor_name ?? "Vendor"} · {service.duration_minutes ?? 60} minutes</p>
-        {vendorAddress && (
-          <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-0.5 min-h-4 truncate text-xs text-muted-foreground">
+          by {service.vendor_name ?? "Vendor"} · {service.duration_minutes ?? 60} minutes
+        </p>
+        {vendorAddress ? (
+          <p className="mt-0.5 min-h-4 truncate text-xs text-muted-foreground">
             {vendorAddress}
           </p>
-        )}
+        ) : null}
 
-        <div className="mt-4 flex items-baseline gap-2">
-          <span className="font-display text-2xl text-foreground">
+        <div className="mt-auto flex items-baseline gap-2 pt-2">
+          <span className="font-display text-xl text-foreground">
             {formatPrice(service.effective_price ?? service.price)}
           </span>
         </div>
 
-        <div className="mt-5 flex gap-2">
-          <Link to={`/services/${slug}`} className="gn-btn gn-btn-outline flex-1 text-center">
+        <div className="mt-2 flex gap-2">
+          <Link to={`/services/${slug}`} className="gn-btn gn-btn-outline min-h-9 flex-1 px-2 py-2 text-center text-xs">
             View details
           </Link>
-          <Link to={`/booking/${slug}`} className="gn-btn gn-btn-ink flex-1 text-center">
+          <Link to={`/booking/${slug}`} className="gn-btn gn-btn-ink min-h-9 flex-1 px-2 py-2 text-center text-xs">
             Book now
           </Link>
         </div>

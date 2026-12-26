@@ -1,4 +1,4 @@
-import { apiClient, backendMissing, normalizeList } from "./apiClient";
+import { apiClient, backendMissing, isMissingEndpointError, normalizeList } from "./apiClient";
 async function listServiceReviews(sid) {
   try {
     const payload = await apiClient.get(`/services/${encodeURIComponent(sid)}/reviews/`, {
@@ -9,7 +9,8 @@ async function listServiceReviews(sid) {
     }
     const list = normalizeList(payload);
     return { average_rating: null, review_count: list.count, results: list.results };
-  } catch {
+  } catch (error) {
+    if (!isMissingEndpointError(error)) throw error;
     return backendMissing(`GET /api/services/${sid}/reviews/`);
   }
 }

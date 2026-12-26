@@ -7,6 +7,11 @@ import { formatDate } from "@/utils/formatDate";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { ReviewForm } from "@/components/ReviewForm";
+import { disputeApi } from "@/api/disputeApi";
+import { formatDuration } from "@/utils/formatDuration";
+import { FieldError } from "@/components/FieldError";
+import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
+import { useNotifications } from "@/context/notificationContextStore";
 
 export default function BookingDetail() {
   return (
@@ -17,6 +22,7 @@ export default function BookingDetail() {
 }
 
 function BookingDetailContent() {
+  const { confirm } = useNotifications();
   const { bid } = useParams();
 
   const [booking, setBooking] = useState(null);
@@ -50,7 +56,13 @@ function BookingDetailContent() {
   if (!booking) return null;
 
   const handleCancel = async () => {
-    if (!confirm("Are you sure you want to cancel this booking?")) return;
+    const accepted = await confirm({
+      title: "Cancel this booking?",
+      message: "This booking will be cancelled. Do you want to continue?",
+      confirmLabel: "Cancel booking",
+      variant: "danger",
+    });
+    if (!accepted) return;
     setCancelling(true);
     setCancelErr(null);
     try {
@@ -160,7 +172,7 @@ function BookingDetailContent() {
             </div>
           ) : null}
 
-          {(booking.booking_status === "Completed" || booking.booking_status === "Confirmed") && !booking.has_review && booking.service ? (
+          {booking.booking_status === "Completed" && !booking.has_review && booking.service ? (
             <div className="mt-8 border-t border-border pt-6">
               <ReviewForm
                 sid={booking.service.slug}
@@ -169,26 +181,19 @@ function BookingDetailContent() {
               />
             </div>
           ) : null}
-          {(booking.booking_status === "Completed" || booking.booking_status === "Confirmed") && booking.has_review ? (
+          {booking.booking_status === "Completed" && booking.has_review ? (
             <p className="mt-8 border-t border-border pt-6 text-sm font-semibold text-muted-foreground">
               You have already reviewed this service.
             </p>
           ) : null}
 
-          <BookingDisputeSection booking={booking} onDisputeCreated={fetchBooking} />
+          {["Pending", "Confirmed", "Completed"].includes(booking.booking_status) ? (
+            <BookingDisputeSection booking={booking} onDisputeCreated={fetchBooking} />
+          ) : null}
         </div>
       </div>
     </div>
   );
-}
-
-function formatDuration(minutes = 60) {
-  const value = Number(minutes) || 60;
-  const hours = Math.floor(value / 60);
-  const remaining = value % 60;
-  if (!hours) return `${remaining} minutes`;
-  if (!remaining) return `${hours} ${hours === 1 ? "hour" : "hours"}`;
-  return `${hours} ${hours === 1 ? "hour" : "hours"} ${remaining} minutes`;
 }
 
 function BookingDisputeSection({ booking, onDisputeCreated }) {
@@ -207,7 +212,6 @@ function BookingDisputeSection({ booking, onDisputeCreated }) {
     setSubmitting(true);
     setError(null);
     try {
-      const { disputeApi } = await import("@/api/disputeApi");
       await disputeApi.createDispute({
         booking: booking.id || booking.bid,
         reason,
@@ -229,7 +233,7 @@ function BookingDisputeSection({ booking, onDisputeCreated }) {
         <div>
           <h3 className="text-base font-semibold text-foreground">Need help with this appointment?</h3>
           <p className="text-xs text-muted-foreground">
-            Encountered an issue with service quality, vendor no-show, or billing?
+            Let us know if the service provider did not arrive or you have concerns about service quality or billing.
           </p>
         </div>
         {!isOpen && !success ? (
@@ -244,55 +248,75 @@ function BookingDisputeSection({ booking, onDisputeCreated }) {
       </div>
 
       {success ? (
-        <div className="mt-4 p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs space-y-2">
-          <p className="text-emerald-700 dark:text-emerald-300 font-semibold">
-            ✓ Dispute submitted successfully! Our resolution team and the vendor have been notified.
-          </p>
+        <div className="mt-4 p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-xl text-xs">
           <Link to="/disputes" className="inline-block text-primary font-bold hover:underline">
             Go to My Disputes to view thread &rarr;
           </Link>
         </div>
       ) : isOpen ? (
-        <form onSubmit={handleSubmit} className="mt-4 p-4 rounded-xl bg-muted/30 border border-border space-y-3 text-sm">
+        <form onSubmit={handleSubmit} onInvalidCapture={(event) => recordInvalidField(event, setError)} className="mt-4 p-4 rounded-xl bg-muted/30 border border-border space-y-3 text-sm">
           {error ? <ErrorMessage error={error} /> : null}
 
           <div>
             <label className="block text-xs font-semibold text-foreground mb-1">Reason for Dispute</label>
             <select
+              name="reason"
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              aria-invalid={Boolean(error?.fieldErrors?.reason)}
+              aria-describedby={error?.fieldErrors?.reason ? "dispute-reason-error" : undefined}
+              onChange={(e) => {
+                setReason(e.target.value);
+                setError((current) => clearFieldError(current, "reason"));
+              }}
               className="w-full rounded-lg border border-border bg-background p-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
             >
               <option value="Service Quality">Service Quality</option>
-              <option value="Vendor No Show">Vendor No Show</option>
+              <option value="Vendor No Show">Service provider did not arrive</option>
               <option value="Billing Issue">Billing Issue</option>
               <option value="Safety Issue">Safety Issue</option>
               <option value="Other">Other</option>
             </select>
+            <FieldError error={error} name="reason" id="dispute-reason-error" />
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-foreground mb-1">Subject / Summary</label>
             <input
+              id="dispute-subject"
+              name="subject"
               type="text"
               value={subject}
-              onChange={(e) => setSubject(e.target.value)}
+              aria-invalid={Boolean(error?.fieldErrors?.subject)}
+              aria-describedby={error?.fieldErrors?.subject ? "dispute-subject-error" : undefined}
+              onChange={(e) => {
+                setSubject(e.target.value);
+                setError((current) => clearFieldError(current, "subject"));
+              }}
               placeholder="e.g. Stylist was 45 minutes late and incomplete service"
               className="w-full rounded-lg border border-border bg-background p-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
               required
             />
+            <FieldError error={error} name="subject" id="dispute-subject-error" />
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-foreground mb-1">Detailed Explanation</label>
             <textarea
+              id="dispute-description"
+              name="description"
               rows={3}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              aria-invalid={Boolean(error?.fieldErrors?.description)}
+              aria-describedby={error?.fieldErrors?.description ? "dispute-description-error" : undefined}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                setError((current) => clearFieldError(current, "description"));
+              }}
               placeholder="Please provide full details of what occurred."
               className="w-full rounded-lg border border-border bg-background p-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
               required
             />
+            <FieldError error={error} name="description" id="dispute-description-error" />
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

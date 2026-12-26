@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.db import models
 from django.core.exceptions import ValidationError
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.conf import settings
 from shortuuid.django_fields import ShortUUIDField
 from django.utils import timezone
@@ -66,6 +66,24 @@ DAY_CHOICES = (
 )
 
 
+class Category(models.Model):
+    title = models.CharField(max_length=255, unique=True)
+    slug = models.SlugField(blank=True, unique=True)
+    image = models.FileField(upload_to="category", null=True, blank=True)
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.title)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.title
+
+    class Meta:
+        ordering = ["title"]
+        verbose_name_plural = "Categories"
+
+
 class Service(models.Model):
 
     sid = ShortUUIDField(
@@ -114,7 +132,7 @@ class Service(models.Model):
         return self.title
 
     def clean(self):
-        if self._state.adding and self.vendor_id and not self.vendor.is_verified and self.status != "Draft":
+        if self._state.adding and self.vendor_id and self.vendor.verification_status != "Verified" and self.status != "Draft":
             raise ValidationError("Your vendor account is not verified. Services can be listed after your account is verified.")
 
     class Meta:
@@ -124,7 +142,7 @@ class Service(models.Model):
     def save(self, *args, **kwargs):
         if self._state.adding and self.vendor_id:
             vendor = self.vendor if hasattr(self, "vendor") else vendor_models.vendor.objects.get(pk=self.vendor_id)
-            if not vendor.is_verified and self.status != "Draft":
+            if vendor.verification_status != "Verified" and self.status != "Draft":
                 raise ValidationError("Your vendor account is not verified. Services can be listed after your account is verified.")
         if not self.slug:
             self.slug = slugify(self.title) + "-" + shortuuid.uuid()[:4]
@@ -133,6 +151,16 @@ class Service(models.Model):
     @property
     def effective_price(self):
         return self.price
+
+    @property
+    def primary_image(self):
+        if not hasattr(self, "_primary_image_cache"):
+            images = list(self.images.all())
+            self._primary_image_cache = next(
+                (image for image in images if image.is_primary),
+                images[0] if images else None,
+            )
+        return self._primary_image_cache
 
     @property
     def average_rating(self):
@@ -159,6 +187,28 @@ class Service(models.Model):
     def offers_store(self):
         """True if customer can visit vendor's store for this service."""
         return self.service_type in ("Store", "Both")
+
+
+class ServiceImage(models.Model):
+    service = models.ForeignKey(
+        Service,
+        on_delete=models.CASCADE,
+        related_name="images",
+    )
+    image = models.ImageField(upload_to="service/gallery")
+    position = models.PositiveIntegerField(default=0)
+    is_primary = models.BooleanField(default=False)
+    focal_x = models.FloatField(
+        default=50,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+    focal_y = models.FloatField(
+        default=50,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+
+    class Meta:
+        ordering = ["position", "id"]
 
 
 class Booking(models.Model):
@@ -218,7 +268,10 @@ class Booking(models.Model):
         return f"Booking {self.bid} — {self.service.title if self.service else 'N/A'}"
 
     def save(self, *args, **kwargs):
-        if self.total is not None:
+        if self.payment_status == "Refunded" or self.booking_status in {"Cancelled", "Declined"}:
+            self.commission_amount = Decimal("0.00")
+            self.vendor_amount = Decimal("0.00")
+        elif self.total is not None:
             commission_rate = Decimal(str(getattr(settings, "PLATFORM_COMMISSION_PERCENT", 10)))
             self.commission_rate = commission_rate
             commission_value = (Decimal(str(self.total)) * commission_rate / Decimal("100")).quantize(Decimal("0.01"))

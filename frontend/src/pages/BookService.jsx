@@ -7,6 +7,8 @@ import { ProtectedRoute } from "@/components/ProtectedRoute";
 import { formatPrice } from "@/utils/formatPrice";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
+import { FieldError } from "@/components/FieldError";
+import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
 
 export default function BookService() {
   return (
@@ -101,20 +103,23 @@ function BookingForm() {
     setBookingError(null);
 
     if (!date || !time) {
-      setBookingError("Please choose a future appointment date and time.");
+      const fieldErrors = {};
+      if (!date) fieldErrors.scheduled_date = ["Please choose an appointment date."];
+      if (!time) fieldErrors.scheduled_time = ["Please choose an appointment time."];
+      setBookingError({ fieldErrors });
       return;
     }
 
     const selectedDateTime = new Date(`${date}T${time}:00`);
     if (selectedDateTime < new Date()) {
-      setBookingError("Past dates and times are not allowed. Please select a future appointment.");
+      setBookingError({ fieldErrors: { scheduled_date: ["Past dates and times are not allowed. Please select a future appointment."] } });
       return;
     }
 
     setBusy(true);
 
     try {
-      const res = await createBooking({
+      const bookingData = {
         service_id: service.id,
         scheduled_date: date,
         scheduled_time: time,
@@ -122,21 +127,30 @@ function BookingForm() {
         payment_method: paymentMethod,
         notes,
         address,
-      });
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem(draftStorageKey);
-      }
+      };
       if (paymentMethod === "Khalti") {
-        const payment = await initiateKhaltiPayment(res.id, service.effective_price);
+        const payment = await initiateKhaltiPayment(bookingData);
         if (!payment?.payment_url) {
-          throw new Error("Khalti did not return a payment URL. Please try again or choose cash on service.");
+          throw new Error("Khalti could not start your payment. No booking was saved. Please use cash on service for now or try again later.");
+        }
+        if (typeof window !== "undefined") {
+          window.localStorage.removeItem(draftStorageKey);
         }
         window.location.assign(payment.payment_url);
         return;
       }
+
+      const res = await createBooking(bookingData);
+      if (typeof window !== "undefined") {
+        window.localStorage.removeItem(draftStorageKey);
+      }
       navigate(`/booking/success?bid=${res.bid}`);
     } catch (err) {
-      setBookingError(err);
+      if (paymentMethod === "Khalti" && err?.kind === "network") {
+        setBookingError(new Error("Khalti could not start your payment. No booking was saved. Please use cash on service for now or try again later."));
+      } else {
+        setBookingError(err);
+      }
     } finally {
       setBusy(false);
     }
@@ -151,7 +165,7 @@ function BookingForm() {
           Confirm date, time, and service setting for <strong className="text-foreground">{service.title}</strong>.
         </p>
 
-        <form className="gn-card mt-8 p-8 border border-border space-y-6" onSubmit={handleSubmit}>
+        <form className="gn-card mt-8 p-8 border border-border space-y-6" onSubmit={handleSubmit} onInvalidCapture={(event) => recordInvalidField(event, setBookingError)}>
           <div className="flex items-center justify-between border-b border-border pb-4">
             <div>
               <h3 className="font-bold text-lg">{service.title}</h3>
@@ -164,12 +178,15 @@ function BookingForm() {
 
           <div>
             <label className="gn-label block font-semibold mb-2">Location / Setting:</label>
-            <div className={`grid gap-3 ${availableServiceTypes.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+            <div className={`grid gap-3 ${availableServiceTypes.length === 1 ? "grid-cols-1" : "grid-cols-2"}`} role="group" aria-label="Location / Setting" aria-invalid={Boolean(bookingError?.fieldErrors?.service_type)} aria-describedby={bookingError?.fieldErrors?.service_type ? "booking-service-type-error" : undefined}>
               {availableServiceTypes.map((type) => (
                 <button
                   key={type}
                   type="button"
-                  onClick={() => setServiceType(type)}
+                  onClick={() => {
+                    setServiceType(type);
+                    setBookingError((current) => clearFieldError(current, "service_type"));
+                  }}
                   className={`gn-btn py-3 text-sm font-bold border ${serviceType === type
                       ? "bg-primary text-primary-foreground border-primary"
                       : "bg-secondary/40 text-foreground border-border hover:bg-secondary"
@@ -179,6 +196,7 @@ function BookingForm() {
                 </button>
               ))}
             </div>
+              <FieldError error={bookingError} name="service_type" id="booking-service-type-error" />
           </div>
 
           {serviceType === "Home" ? (
@@ -188,24 +206,34 @@ function BookingForm() {
               </label>
               <input
                 id="address"
+                name="address"
                 type="text"
                 required
                 placeholder="e.g. House No. 42, Baneshwor, Kathmandu"
                 value={address}
-                onChange={(e) => setAddress(e.target.value)}
+                aria-invalid={Boolean(bookingError?.fieldErrors?.address)}
+                aria-describedby={bookingError?.fieldErrors?.address ? "booking-address-error" : undefined}
+                onChange={(e) => {
+                  setAddress(e.target.value);
+                  setBookingError((current) => clearFieldError(current, "address"));
+                }}
                 className="gn-input mt-1.5 w-full"
               />
+              <FieldError error={bookingError} name="address" id="booking-address-error" />
             </div>
           ) : null}
 
           <div>
             <label className="gn-label block font-semibold mb-2">Payment method:</label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3" role="group" aria-label="Payment method" aria-invalid={Boolean(bookingError?.fieldErrors?.payment_method)} aria-describedby={bookingError?.fieldErrors?.payment_method ? "booking-payment-method-error" : undefined}>
               {["Khalti", "COD"].map((method) => (
                 <button
                   key={method}
                   type="button"
-                  onClick={() => setPaymentMethod(method)}
+                  onClick={() => {
+                    setPaymentMethod(method);
+                    setBookingError((current) => clearFieldError(current, "payment_method"));
+                  }}
                   className={`gn-btn py-3 text-sm font-bold border ${paymentMethod === method
                       ? "bg-primary text-primary-foreground border-primary"
                       : "bg-secondary/40 text-foreground border-border hover:bg-secondary"
@@ -215,6 +243,7 @@ function BookingForm() {
                 </button>
               ))}
             </div>
+            <FieldError error={bookingError} name="payment_method" id="booking-payment-method-error" />
             <p className="mt-2 text-xs text-muted-foreground">
               {paymentMethod === "Khalti"
                 ? "You will be redirected to Khalti to complete payment."
@@ -229,13 +258,20 @@ function BookingForm() {
               </label>
               <input
                 id="date"
+                name="scheduled_date"
                 type="date"
                 required
                 min={dateMin}
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                aria-invalid={Boolean(bookingError?.fieldErrors?.scheduled_date || bookingError?.fieldErrors?.date)}
+                aria-describedby={bookingError?.fieldErrors?.scheduled_date || bookingError?.fieldErrors?.date ? "booking-date-error" : undefined}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  setBookingError((current) => clearFieldError(current, ["scheduled_date", "date"]));
+                }}
                 className="gn-input mt-1.5 w-full"
               />
+              <FieldError error={bookingError} name={["scheduled_date", "date"]} id="booking-date-error" />
             </div>
             <div>
               <label className="gn-label" htmlFor="time">
@@ -243,13 +279,20 @@ function BookingForm() {
               </label>
               <input
                 id="time"
+                name="scheduled_time"
                 type="time"
                 required
                 min={timeMin}
                 value={time}
-                onChange={(e) => setTime(e.target.value)}
+                aria-invalid={Boolean(bookingError?.fieldErrors?.scheduled_time || bookingError?.fieldErrors?.time)}
+                aria-describedby={bookingError?.fieldErrors?.scheduled_time || bookingError?.fieldErrors?.time ? "booking-time-error" : undefined}
+                onChange={(e) => {
+                  setTime(e.target.value);
+                  setBookingError((current) => clearFieldError(current, ["scheduled_time", "time"]));
+                }}
                 className="gn-input mt-1.5 w-full"
               />
+              <FieldError error={bookingError} name={["scheduled_time", "time"]} id="booking-time-error" />
             </div>
           </div>
 
@@ -259,12 +302,19 @@ function BookingForm() {
             </label>
             <textarea
               id="notes"
+              name="notes"
               rows={3}
               placeholder="Any hair/skin preferences or special instructions for the specialist..."
               value={notes}
-              onChange={(e) => setNotes(e.target.value)}
+              aria-invalid={Boolean(bookingError?.fieldErrors?.notes)}
+              aria-describedby={bookingError?.fieldErrors?.notes ? "booking-notes-error" : undefined}
+              onChange={(e) => {
+                setNotes(e.target.value);
+                setBookingError((current) => clearFieldError(current, "notes"));
+              }}
               className="gn-input mt-1.5 w-full"
             />
+            <FieldError error={bookingError} name="notes" id="booking-notes-error" />
           </div>
 
           {bookingError ? <ErrorMessage error={bookingError} /> : null}

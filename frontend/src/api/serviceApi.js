@@ -1,4 +1,4 @@
-import { apiClient, backendMissing, buildQuery, normalizeList } from "./apiClient";
+import { apiClient, backendMissing, buildQuery, isMissingEndpointError, normalizeList } from "./apiClient";
 
 function normalizeService(service) {
   if (!service || typeof service !== "object") return service;
@@ -45,7 +45,8 @@ async function listCategories(signal) {
       signal,
     });
     return normalizeList(payload).results;
-  } catch {
+  } catch (error) {
+    if (!isMissingEndpointError(error)) throw error;
     return backendMissing("GET /api/categories/");
   }
 }
@@ -53,7 +54,7 @@ async function createCategory(data) {
   try {
     return await apiClient.post("/categories/", data);
   } catch (error) {
-    if (error?.status !== 404 && error?.status !== 0) throw error;
+    if (!isMissingEndpointError(error)) throw error;
     return backendMissing("POST /api/categories/");
   }
 }
@@ -63,7 +64,7 @@ const vendorServiceApi = {
       const payload = await apiClient.get("/vendor/services/");
       return normalizeList(payload).results;
     } catch (error) {
-      if (error?.status !== 404 && error?.status !== 0) throw error;
+      if (!isMissingEndpointError(error)) throw error;
       return backendMissing("GET /api/vendor/services/");
     }
   },
@@ -71,7 +72,7 @@ const vendorServiceApi = {
     try {
       return await apiClient.post("/vendor/services/", data);
     } catch (error) {
-      if (error?.status !== 404 && error?.status !== 0) throw error;
+      if (!isMissingEndpointError(error)) throw error;
       return backendMissing("POST /api/vendor/services/");
     }
   },
@@ -79,7 +80,7 @@ const vendorServiceApi = {
     try {
       return await apiClient.patch(`/vendor/services/${sid}/`, data);
     } catch (error) {
-      if (error?.status !== 404 && error?.status !== 0) throw error;
+      if (!isMissingEndpointError(error)) throw error;
       return backendMissing(`PATCH /api/vendor/services/${sid}/`);
     }
   },
@@ -87,7 +88,7 @@ const vendorServiceApi = {
     try {
       await apiClient.delete(`/vendor/services/${sid}/`);
     } catch (error) {
-      if (error?.status !== 404 && error?.status !== 0) throw error;
+      if (!isMissingEndpointError(error)) throw error;
       return backendMissing(`DELETE /api/vendor/services/${sid}/`);
     }
   },

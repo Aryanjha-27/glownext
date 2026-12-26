@@ -5,6 +5,7 @@ from shortuuid.django_fields import ShortUUIDField
 from userauth.models import user
 from django.utils.text import slugify
 from django.utils import timezone
+import shortuuid
 
 PAYOUT_METHOD =(
     ("Khalti","Khalti"),
@@ -31,27 +32,37 @@ class vendor(models.Model):
         email = models.CharField(max_length=100 , null=True, blank=True, default=None)
         country = models.CharField(max_length=100 , null=True, blank=True, default=None)
         city = models.CharField(max_length=100 , null=True, blank=True, default=None)
+        opening_time = models.TimeField(null=True, blank=True)
+        closing_time = models.TimeField(null=True, blank=True)
+        operating_days = models.JSONField(default=list, blank=True)
         document=models.FileField(upload_to="images",default="default-document.jpg",blank=False)
         vendor_id = ShortUUIDField (unique=True,length=10,max_length=20 , null=True, blank=True, default=None ,alphabet ="1234567890")
         verification_status = models.CharField(max_length=20, choices=VENDOR_STATUS, default="Pending")
-        is_verified = models.BooleanField(default=False)
         verified_at = models.DateTimeField(null=True, blank=True)
         date = models.DateField(default=timezone.now)
-        slug=models.SlugField(blank=True, null=True)
+        slug=models.SlugField(blank=True, null=True, unique=True)
 
         def __str__(self):
                 return str(self.store_name)
 
         def save(self, *args, **kwargs):
-                if self.slug=="" or self.slug==None:
-                        self.slug = slugify(self.store_name)
-                if self.is_verified and self.verification_status != "Verified":
-                        self.verification_status = "Pending"
-                if self.is_verified and self.verified_at is None:
+                if self.slug=="" or self.slug==None or self.store_name and slugify(self.store_name) != self.slug:
+                        base_slug = slugify(self.store_name or "vendor")
+                        candidate = base_slug
+                        queryset = vendor.objects.filter(slug=candidate)
+                        if self.pk:
+                                queryset = queryset.exclude(pk=self.pk)
+                        suffix = 1
+                        while queryset.exists():
+                                candidate = f"{base_slug}-{suffix}"
+                                suffix += 1
+                                queryset = vendor.objects.filter(slug=candidate)
+                                if self.pk:
+                                        queryset = queryset.exclude(pk=self.pk)
+                        self.slug = candidate
+                if self.verification_status == "Verified" and self.verified_at is None:
                         self.verified_at = timezone.now()
-                elif not self.is_verified and self.verification_status == "Verified":
-                        self.verification_status = "Pending"
-                if not self.is_verified:
+                if self.verification_status != "Verified":
                         self.verified_at = None
                 super(vendor, self).save(*args, **kwargs)
 
@@ -86,7 +97,6 @@ class Payout(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.pid:
-            import shortuuid
             self.pid = f"PO-{shortuuid.ShortUUID(alphabet='1234567890').random(length=10)}"
         if self.amount and not self.gross_amount:
             self.gross_amount = self.amount
@@ -117,6 +127,7 @@ DISPUTE_REASON = (
     ("Incorrect service", "Incorrect service"),
     ("Payment issue", "Payment issue"),
     ("Booking issue", "Booking issue"),
+    ("Safety issue", "Safety issue"),
     ("Other", "Other"),
 )
 
@@ -184,7 +195,6 @@ class Dispute(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.did:
-            import shortuuid
             self.did = f"DIS-{shortuuid.ShortUUID(alphabet='1234567890').random(length=10)}"
         super().save(*args, **kwargs)
 

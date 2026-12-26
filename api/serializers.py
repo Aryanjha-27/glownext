@@ -6,6 +6,7 @@ from rest_framework import serializers
 
 from store.models import (
     Service,
+    ServiceImage,
     Booking,
     ServiceReview,
 )
@@ -17,6 +18,12 @@ class ProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = ProfileModel
         fields = ["id", "full_name", "image", "address", "mobile", "user_type"]
+
+
+class PublicProfileSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProfileModel
+        fields = ["id", "full_name", "image"]
 
 
 class NotificationSerializer(serializers.ModelSerializer):
@@ -58,6 +65,14 @@ class UserSerializer(serializers.ModelSerializer):
         return NotificationSerializer(qs, many=True).data
 
 
+class PublicUserSerializer(serializers.ModelSerializer):
+    profile = PublicProfileSerializer(read_only=True)
+
+    class Meta:
+        model = UserModel
+        fields = ["id", "username", "profile"]
+
+
 class VendorSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
     address = serializers.SerializerMethodField()
@@ -73,11 +88,13 @@ class VendorSerializer(serializers.ModelSerializer):
             "email",
             "country",
             "city",
+            "opening_time",
+            "closing_time",
+            "operating_days",
             "image",
             "document",
             "vendor_id",
             "verification_status",
-            "is_verified",
             "user",
         ]
 
@@ -87,18 +104,36 @@ class VendorSerializer(serializers.ModelSerializer):
         return ""
 
 
-class PublicVendorSerializer(VendorSerializer):
+class PublicVendorSummarySerializer(serializers.ModelSerializer):
+    user = PublicUserSerializer(read_only=True)
+
+    class Meta:
+        model = VendorModel
+        fields = [
+            "id",
+            "store_name",
+            "slug",
+            "description",
+            "country",
+            "city",
+            "opening_time",
+            "closing_time",
+            "operating_days",
+            "image",
+            "verification_status",
+            "user",
+        ]
+
+
+class PublicVendorSerializer(PublicVendorSummarySerializer):
     services = serializers.SerializerMethodField()
     reviews = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
     review_count = serializers.SerializerMethodField()
 
-    class Meta(VendorSerializer.Meta):
+    class Meta(PublicVendorSummarySerializer.Meta):
         fields = [
-            *[
-                field for field in VendorSerializer.Meta.fields
-                if field != "document"
-            ],
+            *PublicVendorSummarySerializer.Meta.fields,
             "services",
             "average_rating",
             "review_count",
@@ -109,6 +144,7 @@ class PublicVendorSerializer(VendorSerializer):
         services = (
             obj.services.filter(status="Published")
             .select_related("vendor")
+            .prefetch_related("images")
             .order_by("-date")
         )
         return ServiceSerializer(services, many=True).data
@@ -117,6 +153,7 @@ class PublicVendorSerializer(VendorSerializer):
         reviews = (
             ServiceReview.objects.filter(service__vendor=obj, active=True)
             .select_related("user", "service")
+            .prefetch_related("service__images")
             .order_by("-date")
         )
         return ServiceReviewSerializer(reviews, many=True).data
@@ -134,10 +171,20 @@ class PublicVendorSerializer(VendorSerializer):
         return ServiceReview.objects.filter(service__vendor=obj, active=True).count()
 
 
+class ServiceImageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ServiceImage
+        fields = ["id", "image", "position", "is_primary", "focal_x", "focal_y"]
+
+
 class ServiceSerializer(serializers.ModelSerializer):
-    vendor = VendorSerializer(read_only=True)
+    vendor = PublicVendorSummarySerializer(read_only=True)
     vendor_name = serializers.SerializerMethodField()
     category_name = serializers.CharField(source="category", read_only=True)
+    thumbnail = serializers.SerializerMethodField()
+    thumbnail_focal_x = serializers.SerializerMethodField()
+    thumbnail_focal_y = serializers.SerializerMethodField()
+    images = ServiceImageSerializer(many=True, read_only=True)
     effective_price = serializers.ReadOnlyField()
     average_rating = serializers.ReadOnlyField()
     review_count = serializers.ReadOnlyField()
@@ -157,6 +204,9 @@ class ServiceSerializer(serializers.ModelSerializer):
             "effective_price",
             "service_type",
             "thumbnail",
+            "thumbnail_focal_x",
+            "thumbnail_focal_y",
+            "images",
             "status",
             "date",
             "updated",
@@ -170,6 +220,17 @@ class ServiceSerializer(serializers.ModelSerializer):
 
     def get_vendor_name(self, obj):
         return obj.vendor.store_name if obj.vendor else None
+
+    def get_thumbnail(self, obj):
+        if obj.primary_image:
+            return obj.primary_image.image.url
+        return obj.thumbnail.url if obj.thumbnail else None
+
+    def get_thumbnail_focal_x(self, obj):
+        return obj.primary_image.focal_x if obj.primary_image else 50
+
+    def get_thumbnail_focal_y(self, obj):
+        return obj.primary_image.focal_y if obj.primary_image else 50
 
     def get_booking_count(self, obj):
         return obj.bookings.count()
@@ -238,7 +299,7 @@ class BookingSerializer(serializers.ModelSerializer):
 
 
 class ServiceReviewSerializer(serializers.ModelSerializer):
-    user = UserSerializer(read_only=True)
+    user = PublicUserSerializer(read_only=True)
     service = ServiceSerializer(read_only=True)
 
     class Meta:

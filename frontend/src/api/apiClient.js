@@ -1,3 +1,5 @@
+import { dispatchNotification } from "@/utils/notificationEvents";
+
 const API_BASE_URL = import.meta.env["VITE_API_BASE_URL"] ?? "/api";
 const API_SERVER_URL = API_BASE_URL.replace(/\/api\/?$/, "");
 const TOKEN_STORAGE_KEY = "glownext.access_token";
@@ -8,19 +10,26 @@ class ApiError extends Error {
   status;
   kind;
   fieldErrors;
+  notificationSent;
   constructor(message, opts = {}) {
     super(message);
     this.name = "ApiError";
     this.status = opts.status ?? 0;
     this.kind = opts.kind ?? "unknown";
     this.fieldErrors = opts.fieldErrors;
+    this.notificationSent = opts.notificationSent ?? false;
   }
 }
 function backendMissing(endpoint) {
-  throw new ApiError(
+  const error = new ApiError(
     `This feature needs a backend endpoint that does not exist yet: ${endpoint}. Implement it in Django, then this screen works with no frontend changes.`,
-    { kind: "backend_missing" },
+    { kind: "backend_missing", notificationSent: true },
   );
+  dispatchNotification("error", error.message);
+  throw error;
+}
+function isMissingEndpointError(error) {
+  return error?.status === 404 || error?.status === 0;
 }
 function isBackendMissing(error) {
   return error instanceof ApiError && error.kind === "backend_missing";
@@ -106,6 +115,30 @@ function buildQuery(params = {}) {
   const qs = search.toString();
   return qs ? `?${qs}` : "";
 }
+function successMessageFor(method, path) {
+  if (method === "GET") return null;
+
+  const endpoint = path.split("?")[0];
+  if (endpoint.includes("/auth/logout/") || endpoint.includes("/auth/token/refresh/")) return null;
+  if (endpoint.includes("/notifications/")) return null;
+  if (endpoint.endsWith("/auth/login/") || endpoint.endsWith("/auth/token/")) return "Welcome back!";
+  if (endpoint.endsWith("/auth/register/") || endpoint.includes("/reviews/")) return null;
+  if (endpoint.includes("/payments/")) return null;
+  if (endpoint.includes("/bookings/") && endpoint.includes("/cancel/")) return "Booking cancelled.";
+  if (endpoint.includes("/bookings/") && endpoint.includes("/confirm-cash/")) return "Cash payment confirmed.";
+  if (endpoint === "/bookings/" || endpoint.endsWith("/bookings/")) return "Booking request submitted.";
+  if (endpoint.endsWith("/vendor/profile/")) return "Verification request sent. An admin will review your store details and certificate.";
+  if (endpoint.includes("/vendor/services/")) {
+    return method === "DELETE" ? "Service deleted." : method === "POST" ? "Service created." : "Service updated.";
+  }
+  if (endpoint.includes("/vendor/bookings/")) return "Booking updated.";
+  if (endpoint.includes("/disputes/")) return method === "POST" ? "Dispute submitted." : "Dispute response saved.";
+  if (endpoint.includes("/customer/address/")) return method === "DELETE" ? "Address deleted." : "Address saved.";
+  if (method === "DELETE") return "Deleted successfully.";
+  if (method === "PATCH" || method === "PUT") return "Changes saved.";
+  if (method === "POST") return "Completed successfully.";
+  return null;
+}
 async function request(path, options = {}) {
   const { method = "GET", body, auth = true, signal, credentials, baseUrl = API_BASE_URL, isRetry = false } = options;
   const headers = { Accept: "application/json" };
@@ -122,13 +155,21 @@ async function request(path, options = {}) {
       ...(credentials ? { credentials } : {}),
       ...(body === void 0 ? {} : { body: isForm ? body : JSON.stringify(body) }),
     });
-  } catch {
-    throw new ApiError(
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const apiError = new ApiError(
       "Can't reach the server. Check that the Django API is running and try again.",
       { kind: "network" },
     );
+    dispatchNotification("error", apiError.message);
+    apiError.notificationSent = true;
+    throw apiError;
   }
-  if (response.status === 204) return void 0;
+  if (response.status === 204) {
+    const successMessage = successMessageFor(method, path);
+    if (successMessage) dispatchNotification("success", successMessage);
+    return void 0;
+  }
   const text = await response.text();
   let payload = text;
   if (text) {
@@ -166,12 +207,19 @@ async function request(path, options = {}) {
         if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
       }
     }
-    throw new ApiError(messageForStatus(response.status, payload), {
+    const apiError = new ApiError(messageForStatus(response.status, payload), {
       status: response.status,
       kind: kindForStatus(response.status),
       fieldErrors: response.status === 400 ? fieldErrorsFrom(payload) : void 0,
     });
+    if (!apiError.fieldErrors) {
+      dispatchNotification("error", apiError.message);
+      apiError.notificationSent = true;
+    }
+    throw apiError;
   }
+  const successMessage = successMessageFor(method, path);
+  if (successMessage) dispatchNotification("success", successMessage);
   return payload;
 }
 const apiClient = {
@@ -201,6 +249,7 @@ export {
   buildQuery,
   getToken,
   isBackendMissing,
+  isMissingEndpointError,
   normalizeList,
   setTokens,
 };

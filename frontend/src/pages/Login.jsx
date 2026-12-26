@@ -3,6 +3,8 @@ import { useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { API_SERVER_URL } from "@/api/apiClient";
+import { FieldError } from "@/components/FieldError";
+import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
 
 
 export default function Login() {
@@ -16,13 +18,11 @@ export default function Login() {
 
 
   const [busy, setBusy] = useState(false);
-  const [clientError, setClientError] = useState("");
   const [apiError, setApiError] = useState(null);
 
  
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setClientError("");
     setApiError(null);
 
     setBusy(true);
@@ -53,7 +53,7 @@ export default function Login() {
           </p>
         </div>
 
-        <form className="gn-card mt-8 space-y-5 p-8 border border-border" onSubmit={handleSubmit}>
+        <form className="gn-card mt-8 space-y-5 p-8 border border-border" onSubmit={handleSubmit} onInvalidCapture={(event) => recordInvalidField(event, setApiError)}>
           <div>
             <label className="gn-label flex items-center justify-between" htmlFor="email">
               <span>
@@ -62,13 +62,21 @@ export default function Login() {
             </label>
             <input
               id="email"
+              name="email"
               type="email"
+              required
               placeholder="you@example.com"
               autoComplete="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              aria-invalid={Boolean(apiError?.fieldErrors?.email)}
+              aria-describedby={apiError?.fieldErrors?.email ? "login-email-error" : undefined}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                setApiError((current) => clearFieldError(current, "email"));
+              }}
               className="gn-input mt-1.5 w-full"
             />
+            <FieldError error={apiError} name="email" id="login-email-error" />
           </div>
 
           <div>
@@ -80,11 +88,18 @@ export default function Login() {
             <div className="relative mt-1.5">
               <input
                 id="password"
+                name="password"
                 type={showPassword ? "text" : "password"}
+                required
                 placeholder="Enter your password"
                 autoComplete="current-password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                aria-invalid={Boolean(apiError?.fieldErrors?.password)}
+                aria-describedby={apiError?.fieldErrors?.password ? "login-password-error" : undefined}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  setApiError((current) => clearFieldError(current, "password"));
+                }}
                 className="gn-input w-full pr-10"
               />
               <button
@@ -96,14 +111,8 @@ export default function Login() {
                 <i className={showPassword ? "fa-solid fa-eye-slash" : "fa-solid fa-eye"} />
               </button>
             </div>
+            <FieldError error={apiError} name="password" id="login-password-error" />
           </div>
-
-          {clientError ? (
-            <div className="p-3 text-xs font-semibold text-red-600 bg-red-50 dark:bg-red-950/40 rounded-xl border border-red-200">
-              <i className="fa-solid fa-triangle-exclamation mr-1.5" />
-              {clientError}
-            </div>
-          ) : null}
 
           {apiError ? <ErrorMessage error={apiError} /> : null}
 

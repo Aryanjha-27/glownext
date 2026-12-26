@@ -1,7 +1,6 @@
 @import "tailwindcss";
 
-
-
+/* Tailwind theme aliases. */
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -48,6 +47,7 @@
   --shadow-lift: 0 20px 50px -20px oklch(0.18 0.05 12 / 0.4);
 }
 
+/* Global design tokens. */
 :root {
   --radius: 0.5rem;
 
@@ -86,6 +86,7 @@
   --ring: var(--rose);
 }
 
+/* Base element styles. */
 @layer base {
   * {
     border-color: var(--color-border);
@@ -112,6 +113,7 @@
   }
 }
 
+/* Reusable GlowNext component styles. */
 @layer components {
   .gn-container {
     width: 100%;
@@ -282,4 +284,44 @@
 
 @utility animate-fadeup {
   animation: gn-fadeup 0.6s ease both;
+}
+
+/* Notification layout and entrance animation. */
+.gn-notification-stack {
+  position: fixed;
+  top: max(1rem, env(safe-area-inset-top));
+  left: 50%;
+  z-index: 1000;
+  display: flex;
+  width: min(30rem, calc(100vw - 2rem));
+  flex-direction: column;
+  gap: 0.5rem;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.gn-notification-item {
+  animation: gn-notification-in 0.24s ease-out both;
+}
+
+.gn-confirmation-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1001;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem 1rem;
+  background: rgb(15 23 42 / 0.28);
+}
+
+@keyframes gn-notification-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.75rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }

@@ -1,4 +1,4 @@
-import { apiClient, backendMissing, normalizeList } from "./apiClient";
+import { apiClient, backendMissing, isMissingEndpointError, normalizeList } from "./apiClient";
 
 function normalizeVendor(vendor) {
   if (!vendor || typeof vendor !== "object") return vendor;
@@ -14,21 +14,24 @@ async function listVendors() {
   try {
     const payload = await apiClient.get("/vendors/", { auth: false });
     return normalizeList(payload).results.map(normalizeVendor);
-  } catch {
+  } catch (error) {
+    if (!isMissingEndpointError(error)) throw error;
     return backendMissing("GET /api/vendors/");
   }
 }
 async function getVendor(slug) {
   try {
     return normalizeVendor(await apiClient.get(`/vendors/${slug}/`, { auth: false }));
-  } catch {
+  } catch (error) {
+    if (!isMissingEndpointError(error)) throw error;
     return backendMissing(`GET /api/vendors/${slug}/`);
   }
 }
 async function getMyVendorProfile() {
   try {
     return await apiClient.get("/vendor/profile/");
-  } catch {
+  } catch (error) {
+    if (!isMissingEndpointError(error)) throw error;
     return backendMissing("GET /api/vendor/profile/");
   }
 }
@@ -39,7 +42,7 @@ async function getMyVendorEarnings() {
   try {
     return await apiClient.get("/vendor/earnings/");
   } catch (error) {
-    if (error?.status !== 404 && error?.status !== 0) throw error;
+    if (!isMissingEndpointError(error)) throw error;
     return backendMissing("GET /api/vendor/earnings/");
   }
 }

@@ -4,6 +4,8 @@ import { ErrorMessage } from "@/components/ErrorMessage";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { getMyVendorEarnings, requestVendorPayout } from "@/api/vendorApi";
 import { formatPrice } from "@/utils/formatPrice";
+import { FieldError } from "@/components/FieldError";
+import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
 
 export default function VendorEarnings() {
   return <ProtectedRoute requireUserType="Vendor"><VendorEarningsContent /></ProtectedRoute>;
@@ -61,8 +63,14 @@ function VendorEarningsContent() {
       <section className="gn-card mt-8 border border-border p-6">
         <h2 className="font-display text-2xl text-foreground">Request a payout</h2>
         <p className="mt-1 text-sm text-muted-foreground">Available balance: {formatPrice(earnings.available_earnings)}</p>
-        <form className="mt-4 flex flex-wrap gap-3" onSubmit={requestPayout}>
-          <input className="gn-input min-w-48 flex-1" type="number" min="0.01" step="0.01" max={earnings.available_earnings} value={payoutAmount} onChange={(event) => setPayoutAmount(event.target.value)} placeholder="Amount" required />
+        <form className="mt-4 flex flex-wrap gap-3" onSubmit={requestPayout} onInvalidCapture={(event) => recordInvalidField(event, setPayoutError)}>
+          <div className="min-w-48 flex-1">
+            <input name="amount" className="gn-input w-full" type="number" min="0.01" step="0.01" max={earnings.available_earnings} value={payoutAmount} aria-invalid={Boolean(payoutError?.fieldErrors?.amount)} aria-describedby={payoutError?.fieldErrors?.amount ? "payout-amount-error" : undefined} onChange={(event) => {
+              setPayoutAmount(event.target.value);
+              setPayoutError((current) => clearFieldError(current, "amount"));
+            }} placeholder="Amount" required />
+            <FieldError error={payoutError} name="amount" id="payout-amount-error" />
+          </div>
           <button className="gn-button" type="submit" disabled={isRequesting || Number(earnings.available_earnings) <= 0}>{isRequesting ? "Requesting..." : "Request payout"}</button>
         </form>
         {payoutError ? <div className="mt-3"><ErrorMessage error={payoutError} /></div> : null}

@@ -23,7 +23,6 @@ from .views import (
     MyReviewsAPI,
     ServiceDetailAPI,
     ServicesAPI,
-    TestAPI,
     VendorDetailAPI,
     VendorBookingsAPI,
     VendorDashboardAPI,
@@ -41,8 +40,6 @@ from .views import (
 from rest_framework_simplejwt.views import TokenRefreshView
 
 urlpatterns = [
-    path("test/", TestAPI.as_view()),
-
     path("auth/login/", LoginAPI.as_view()),
     path("auth/token/", LoginAPI.as_view()),
     path("auth/register/", RegisterAPI.as_view()),

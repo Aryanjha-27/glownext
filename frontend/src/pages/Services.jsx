@@ -5,6 +5,7 @@ import { ServiceCard } from "@/components/ServiceCard";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { EmptyState } from "@/components/EmptyState";
 
+const SERVICES_PER_PAGE = 8;
 
 export default function Services() {
   const [searchParams] = useSearchParams();
@@ -17,12 +18,14 @@ export default function Services() {
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
 
   const [services, setServices] = useState([]);
+  const [currentPage, setCurrentPage] = useState(1);
   const [servicesLoading, setServicesLoading] = useState(true);
   const [servicesError, setServicesError] = useState(null);
 
   const [categories, setCategories] = useState([]);
 
   const fetchServices = useCallback(async () => {
+    setCurrentPage(1);
     setServicesLoading(true);
     setServicesError(null);
     try {
@@ -34,6 +37,12 @@ export default function Services() {
       setServicesLoading(false);
     }
   }, [search, location, selectedCategory]);
+
+  const pageCount = Math.ceil(services.length / SERVICES_PER_PAGE);
+  const visibleServices = services.slice(
+    (currentPage - 1) * SERVICES_PER_PAGE,
+    currentPage * SERVICES_PER_PAGE,
+  );
 
   useEffect(() => {
     fetchServices();
@@ -130,8 +139,8 @@ export default function Services() {
             onRetry={fetchServices}
           />
         ) : services.length > 0 ? (
-          <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {services.map((service) => (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {visibleServices.map((service) => (
               <ServiceCard key={String(service.sid)} service={service} />
             ))}
           </div>
@@ -148,6 +157,41 @@ export default function Services() {
           />
         )}
       </div>
+      {pageCount > 1 ? (
+        <nav className="mt-6 flex flex-wrap items-center justify-center gap-2" aria-label="Service pages">
+          <button
+            type="button"
+            className="gn-btn gn-btn-outline px-3 py-2 text-sm"
+            onClick={() => setCurrentPage((page) => Math.max(page - 1, 1))}
+            disabled={currentPage === 1}
+          >
+            Previous
+          </button>
+          {Array.from({ length: pageCount }, (_, index) => index + 1).map((page) => (
+            <button
+              key={page}
+              type="button"
+              className={`gn-btn px-3 py-2 text-sm ${
+                currentPage === page
+                  ? "bg-primary text-primary-foreground"
+                  : "gn-btn-outline"
+              }`}
+              onClick={() => setCurrentPage(page)}
+              aria-current={currentPage === page ? "page" : undefined}
+            >
+              {page}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="gn-btn gn-btn-outline px-3 py-2 text-sm"
+            onClick={() => setCurrentPage((page) => Math.min(page + 1, pageCount))}
+            disabled={currentPage === pageCount}
+          >
+            Next
+          </button>
+        </nav>
+      ) : null}
     </div>
   );
 }

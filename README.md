@@ -40,6 +40,9 @@ DB_PASSWORD=your_database_password
 DB_HOST=127.0.0.1
 DB_PORT=3306
 
+DJANGO_SECRET_KEY=<unique-random-secret>
+DEBUG=False
+ALLOWED_HOSTS=localhost,127.0.0.1
 KHALTI_SECRET_KEY=your_khalti_secret_key
 KHALTI_PUBLIC_KEY=your_khalti_public_key
 KHALTI_BASE_URL=https://dev.khalti.com/api/v2/
@@ -52,6 +55,8 @@ Create the MySQL database before migrating:
 ```sql
 CREATE DATABASE glownext CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
+
+Set `DJANGO_SECRET_KEY` to a unique random value, for example the output of `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`. For local debugging, set `DEBUG=True` explicitly in `.env`.
 
 ## Run the backend
 
@@ -68,7 +73,6 @@ The Django server runs at `http://127.0.0.1:8000/`.
 Useful pages:
 
 - Admin: `http://127.0.0.1:8000/admin/`
-- API test: `http://127.0.0.1:8000/api/test/`
 - Services API: `http://127.0.0.1:8000/api/services/`
 - Vendors API: `http://127.0.0.1:8000/api/vendors/`
 
@@ -98,7 +102,7 @@ The frontend does not define the API. It makes browser requests to Django at `ht
 2. The uploaded vendor document is visible in Django admin.
 3. A staff user opens **Vendor** in the admin panel.
 4. Select the vendor and run **Verify selected vendors**.
-5. Django sets `is_verified`, `verification_status`, and `verified_at`.
+5. Django sets `verification_status` and `verified_at`.
 6. Only verified vendors are returned by the public vendor API.
 7. Only services belonging to verified vendors are returned publicly.
 8. The service admin form only allows verified vendors.
@@ -109,7 +113,6 @@ If a vendor is not verified, `/api/vendors/` and `/api/services/` can correctly 
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/test/` | Check that Django is connected |
 | GET | `/api/categories/` | List service categories |
 | GET | `/api/services/` | List published services from verified vendors |
 | GET | `/api/services/<slug>/` | Get one published service |
@@ -150,6 +153,6 @@ npm run build
 
 - Do not commit `.env` or real payment/database credentials.
 - Uploaded files are served from `/media/` during local development.
+- Uploaded images and vendor documents are limited to 10 MB each.
 - The Django development server must be running before the React page can load services or vendors.
 - Public vendor and service results intentionally exclude unverified vendors.
-- Read [CODE_GUIDE.md](CODE_GUIDE.md) for a file-by-file explanation.

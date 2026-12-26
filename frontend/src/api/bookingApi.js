@@ -1,4 +1,4 @@
-import { apiClient, backendMissing, buildQuery, normalizeList, ApiError } from "./apiClient";
+import { apiClient, backendMissing, buildQuery, isMissingEndpointError, normalizeList, ApiError } from "./apiClient";
 async function createBooking(payload) {
   try {
     const { notes, service, service_id, ...booking } = payload;
@@ -10,7 +10,7 @@ async function createBooking(payload) {
       address: booking.address ?? "",
     });
   } catch (error) {
-    if (missing(error)) return backendMissing("POST /api/bookings/");
+    if (isMissingEndpointError(error)) return backendMissing("POST /api/bookings/");
     throw error;
   }
 }
@@ -23,7 +23,7 @@ async function listBookings(params = {}) {
     const payload = await apiClient.get(`/bookings/${query}`);
     return normalizeList(payload);
   } catch (error) {
-    if (missing(error)) return backendMissing("GET /api/bookings/");
+    if (isMissingEndpointError(error)) return backendMissing("GET /api/bookings/");
     throw error;
   }
 }
@@ -39,7 +39,7 @@ async function cancelBooking(bid) {
   try {
     return await apiClient.post(`/bookings/${bid}/cancel/`);
   } catch (error) {
-    if (missing(error)) return backendMissing(`POST /api/bookings/${bid}/cancel/`);
+    if (isMissingEndpointError(error)) return backendMissing(`POST /api/bookings/${bid}/cancel/`);
     throw error;
   }
 }
@@ -55,7 +55,7 @@ const vendorBookingApi = {
       const payload = await apiClient.get(`/vendor/bookings/${query}`);
       return normalizeList(payload);
     } catch (error) {
-      if (missing(error)) return backendMissing("GET /api/vendor/bookings/");
+      if (isMissingEndpointError(error)) return backendMissing("GET /api/vendor/bookings/");
       throw error;
     }
   },
@@ -63,7 +63,7 @@ const vendorBookingApi = {
     try {
       return await apiClient.post(`/vendor/bookings/${bid}/confirm/`);
     } catch (error) {
-      if (missing(error)) return backendMissing(`POST /api/vendor/bookings/${bid}/confirm/`);
+      if (isMissingEndpointError(error)) return backendMissing(`POST /api/vendor/bookings/${bid}/confirm/`);
       throw error;
     }
   },
@@ -71,7 +71,7 @@ const vendorBookingApi = {
     try {
       return await apiClient.post(`/vendor/bookings/${bid}/decline/`, { decline_reason });
     } catch (error) {
-      if (missing(error)) return backendMissing(`POST /api/vendor/bookings/${bid}/decline/`);
+      if (isMissingEndpointError(error)) return backendMissing(`POST /api/vendor/bookings/${bid}/decline/`);
       throw error;
     }
   },
@@ -79,7 +79,7 @@ const vendorBookingApi = {
     try {
       return await apiClient.post(`/vendor/bookings/${bid}/complete/`);
     } catch (error) {
-      if (missing(error)) return backendMissing(`POST /api/vendor/bookings/${bid}/complete/`);
+      if (isMissingEndpointError(error)) return backendMissing(`POST /api/vendor/bookings/${bid}/complete/`);
       throw error;
     }
   },
@@ -87,7 +87,7 @@ const vendorBookingApi = {
     try {
       return await apiClient.get("/vendor/dashboard/");
     } catch (error) {
-      if (missing(error)) return backendMissing("GET /api/vendor/dashboard/");
+      if (isMissingEndpointError(error)) return backendMissing("GET /api/vendor/dashboard/");
       throw error;
     }
   },
@@ -96,17 +96,9 @@ const vendorBookingApi = {
       const payload = await apiClient.get("/vendor/payouts/");
       return normalizeList(payload).results;
     } catch (error) {
-      if (missing(error)) return backendMissing("GET /api/vendor/payouts/");
+      if (isMissingEndpointError(error)) return backendMissing("GET /api/vendor/payouts/");
       throw error;
     }
   },
 };
-function missing(error) {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "status" in error &&
-    (error.status === 404 || error.status === 0)
-  );
-}
 export { cancelBooking, confirmCashPayment, createBooking, getBooking, listBookings, vendorBookingApi };
