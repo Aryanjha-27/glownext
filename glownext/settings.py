@@ -182,6 +182,11 @@ DATABASES = {
         "PASSWORD": env.str("DB_PASSWORD", ""),
         "HOST": env.str("DB_HOST", "127.0.0.1"),
         "PORT": env.int("DB_PORT", 3306),
+         "OPTIONS": {
+            "ssl": {
+                "ca": "/etc/ssl/certs/ca-certificates.crt"
+            }
+        },
     }
 }
 
@@ -211,7 +216,7 @@ USE_I18N = True
 USE_TZ = True
 
 
-STATIC_URL = "static/"
+STATIC_URL = "/static/"
 
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
