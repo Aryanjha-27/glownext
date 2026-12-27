@@ -49,4 +49,10 @@ async function getMyVendorEarnings() {
 async function requestVendorPayout(amount) {
   return await apiClient.post("/vendor/payouts/", { amount });
 }
-export { getMyVendorEarnings, getMyVendorProfile, getVendor, listVendors, requestVendorPayout, updateMyVendorProfile };
+async function payVendorCommission(amount, requestId) {
+  return await apiClient.post("/vendor/commission-payments/", {
+    amount,
+    request_id: requestId,
+  });
+}
+export { getMyVendorEarnings, getMyVendorProfile, getVendor, listVendors, payVendorCommission, requestVendorPayout, updateMyVendorProfile };

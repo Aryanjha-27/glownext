@@ -1,4 +1,6 @@
-from django.contrib import admin
+from django import forms
+from django.contrib import admin, messages
+from django.core.exceptions import ValidationError
 from store import models as store_models
 from vendor import models as vendor_models
 
@@ -64,6 +66,59 @@ class ServiceAdmin(HideSaveButtonsMixin, admin.ModelAdmin):
                 verification_status="Verified"
             ).order_by("store_name")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+
+class CategoryAdminForm(forms.ModelForm):
+    image = forms.ImageField(required=False)
+
+    class Meta:
+        model = store_models.Category
+        fields = "__all__"
+
+
+class CategoryAdmin(HideSaveButtonsMixin, admin.ModelAdmin):
+    form = CategoryAdminForm
+    actions = ("restore_original_images",)
+    list_display = ("title", "slug", "image", "original_image_status")
+    readonly_fields = ("original_image", "original_image_status")
+    search_fields = ("title",)
+
+    @admin.display(description="Original image status")
+    def original_image_status(self, obj):
+        if obj.original_image:
+            if obj.original_image.storage.exists(obj.original_image.name):
+                return "Original saved"
+            return "Original file missing - review required"
+        return "Original unknown - review required"
+
+    @admin.action(
+        description="Restore selected categories to their original images",
+        permissions=["change"],
+    )
+    def restore_original_images(self, request, queryset):
+        restored = 0
+        review_required = []
+        for category in queryset:
+            try:
+                category.restore_original_image()
+            except ValidationError:
+                review_required.append(category.title)
+            else:
+                restored += 1
+
+        if restored:
+            self.message_user(
+                request,
+                f"Restored {restored} original category image(s).",
+                level=messages.SUCCESS,
+            )
+        if review_required:
+            self.message_user(
+                request,
+                "Original image unavailable; review required for: "
+                + ", ".join(review_required),
+                level=messages.WARNING,
+            )
 
 
 class BookingAdmin(HideSaveButtonsMixin, admin.ModelAdmin):
@@ -135,5 +190,6 @@ class ServiceReviewAdmin(HideSaveButtonsMixin, admin.ModelAdmin):
 
 
 admin.site.register(store_models.Service, ServiceAdmin)
+admin.site.register(store_models.Category, CategoryAdmin)
 admin.site.register(store_models.Booking, BookingAdmin)
 admin.site.register(store_models.ServiceReview, ServiceReviewAdmin)

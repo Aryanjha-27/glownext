@@ -6,6 +6,7 @@ import { updateProfile } from "@/api/authApi";
 import { ErrorMessage } from "@/components/ErrorMessage";
 import { FieldError } from "@/components/FieldError";
 import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
+import { imageUrl } from "@/utils/imageUrl";
 
 export default function Profile() {
   return (
@@ -24,6 +25,10 @@ function ProfileContent() {
   const [profileImage, setProfileImage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const profilePhoto = imageUrl(user?.profile?.image);
+  const displayName = user?.profile?.full_name ?? user?.full_name ?? user?.username ?? "Your profile";
+  const currentMobile = user?.profile?.mobile ?? user?.mobile ?? "";
+  const currentAddress = user?.profile?.address ?? user?.address ?? "";
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -54,6 +59,31 @@ function ProfileContent() {
       <div className="mt-6">
         <DashboardNav />
       </div>
+
+      <section className="gn-card mt-8 flex max-w-xl items-center gap-4 border border-border p-5">
+        {profilePhoto ? (
+          <img
+            src={profilePhoto}
+            alt={`${displayName}'s profile`}
+            className="size-20 shrink-0 rounded-full object-cover"
+          />
+        ) : (
+          <div className="grid size-20 shrink-0 place-items-center rounded-full bg-secondary text-2xl font-bold text-foreground">
+            {displayName.trim().charAt(0).toUpperCase() || "U"}
+          </div>
+        )}
+        <div className="min-w-0">
+          <h2 className="font-display text-xl text-foreground">{displayName}</h2>
+          <p className="mt-1 break-words text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">Phone:</span>{" "}
+            {currentMobile || "Not provided"}
+          </p>
+          <p className="mt-1 break-words text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">Address:</span>{" "}
+            {currentAddress || "Not provided"}
+          </p>
+        </div>
+      </section>
 
       <div className="mt-8 max-w-xl">
         <form className="gn-card p-8 border border-border space-y-5" onSubmit={handleSubmit} onInvalidCapture={(event) => recordInvalidField(event, setError)}>

@@ -15,7 +15,7 @@ export default function AboutUs() {
       desc: "We partner exclusively with verified, experienced beauty professionals and top-tier salon studios.",
     },
     {
-      icon: "fa-solid fa-sparkles",
+      icon: "fa-solid fa-wand-magic-sparkles",
       title: "Hygienic & Safe",
       desc: "All home-visit kits and salon setups follow strict sanitation and safety guidelines.",
     },

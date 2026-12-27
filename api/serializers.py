@@ -106,6 +106,7 @@ class VendorSerializer(serializers.ModelSerializer):
 
 class PublicVendorSummarySerializer(serializers.ModelSerializer):
     user = PublicUserSerializer(read_only=True)
+    address = serializers.SerializerMethodField()
 
     class Meta:
         model = VendorModel
@@ -114,6 +115,7 @@ class PublicVendorSummarySerializer(serializers.ModelSerializer):
             "store_name",
             "slug",
             "description",
+            "address",
             "country",
             "city",
             "opening_time",
@@ -123,6 +125,12 @@ class PublicVendorSummarySerializer(serializers.ModelSerializer):
             "verification_status",
             "user",
         ]
+
+    def get_address(self, obj):
+        profile = getattr(obj.user, "profile", None) if obj.user else None
+        if profile:
+            return profile.address or ""
+        return ""
 
 
 class PublicVendorSerializer(PublicVendorSummarySerializer):
@@ -169,6 +177,19 @@ class PublicVendorSerializer(PublicVendorSummarySerializer):
 
     def get_review_count(self, obj):
         return ServiceReview.objects.filter(service__vendor=obj, active=True).count()
+
+
+class PublicVendorDetailSerializer(PublicVendorSerializer):
+    phone = serializers.SerializerMethodField()
+
+    class Meta(PublicVendorSerializer.Meta):
+        fields = [*PublicVendorSerializer.Meta.fields, "phone"]
+
+    def get_phone(self, obj):
+        profile = getattr(obj.user, "profile", None) if obj.user else None
+        if profile:
+            return profile.mobile or ""
+        return ""
 
 
 class ServiceImageSerializer(serializers.ModelSerializer):
@@ -352,7 +373,7 @@ class DisputeSerializer(serializers.ModelSerializer):
             "amount",
             "status",
             "admin_response",
-            
+            "resolution",
             "resolved_by",
             "resolved_by_email",
             "resolved_at",

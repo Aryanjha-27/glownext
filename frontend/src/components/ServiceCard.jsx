@@ -6,8 +6,7 @@ import { RatingStars } from "./RatingStars";
 function ServiceCard({ service }) {
   const slug = service.slug ?? service.sid;
   const thumb = imageUrl(service.thumbnail);
-  const vendorAddress = service.vendor?.address
-    || service.vendor?.user?.profile?.address
+  const vendorAddress = service.vendor?.address?.trim()
     || [service.vendor?.city, service.vendor?.country].filter(Boolean).join(", ");
 
   return (
@@ -56,7 +55,7 @@ function ServiceCard({ service }) {
           by {service.vendor_name ?? "Vendor"} · {service.duration_minutes ?? 60} minutes
         </p>
         {vendorAddress ? (
-          <p className="mt-0.5 min-h-4 truncate text-xs text-muted-foreground">
+          <p className="mt-0.5 min-h-4 whitespace-normal break-words text-xs text-muted-foreground">
             {vendorAddress}
           </p>
         ) : null}

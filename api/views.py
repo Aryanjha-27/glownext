@@ -1,5 +1,6 @@
 import json
 import math
+import uuid
 from datetime import time, timedelta
 from decimal import Decimal
 from urllib import request as urllib_request
@@ -13,16 +14,16 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Avg, Count, Q, Sum
 from django.db.models.functions import TruncDate
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.dateparse import parse_time
 from django.utils import timezone
 from django.utils.text import slugify
 from PIL import Image, UnidentifiedImageError
 from rest_framework import status
-from rest_framework.exceptions import ValidationError as APIValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError as APIValidationError
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAdminUser, IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -37,6 +38,11 @@ from vendor.models import (
     Dispute, Payout, vendor as VendorModel, DISPUTE_REASON, DISPUTE_STATUS,
 )
 from userauth.models import profile as ProfileModel, user as UserModel, Notification
+from glownext.commission import (
+    build_internal_commission_settlement_message,
+    get_internal_commission_received,
+    parse_internal_commission_settlement_message,
+)
 from .serializers import (
     DisputeSerializer,
     BookingSerializer,
@@ -44,12 +50,29 @@ from .serializers import (
     ServiceSerializer,
     UserSerializer,
     PublicVendorSerializer,
+    PublicVendorDetailSerializer,
     VendorSerializer,
     PayoutSerializer,
 )
 
 MAX_IMAGE_UPLOAD_SIZE = 10 * 1024 * 1024
 MAX_DOCUMENT_UPLOAD_SIZE = 10 * 1024 * 1024
+
+
+class IsCategoryImageAdmin(BasePermission):
+    def has_permission(self, request, view):
+        user = request.user
+        return bool(
+            user
+            and user.is_authenticated
+            and (user.is_staff or user.is_superuser)
+            and (
+                user.is_superuser
+                or user.has_perm("store.change_category")
+            )
+        )
+
+
 VENDOR_OPERATING_DAYS = (
     "Sunday",
     "Monday",
@@ -258,19 +281,6 @@ class CategoriesAPI(APIView):
         for category in category_records:
             if category.image:
                 category_images[category.title] = category.image.url
-        services = (
-            Service.objects.filter(status="Published")
-            .exclude(category="")
-            .only("category", "thumbnail")
-            .prefetch_related("images")
-            .order_by("-date")
-        )
-        for service in services:
-            photo = service.primary_image
-            if photo:
-                category_images.setdefault(service.category, photo.image.url)
-            elif service.thumbnail:
-                category_images.setdefault(service.category, service.thumbnail.url)
 
         category_names = list(category_records.values_list("title", flat=True))
         known_category_slugs = {slugify(title) for title in category_names}
@@ -316,16 +326,74 @@ class CategoriesAPI(APIView):
             return Response({"title": ["A category with this name already exists."]}, status=status.HTTP_400_BAD_REQUEST)
         image = request.FILES.get("image")
         validate_image_upload(image, "image")
-        category = Category.objects.create(
-            title=title,
-            image=image,
-        )
+        try:
+            with transaction.atomic():
+                category = Category.objects.create(title=title, image=image)
+        except IntegrityError:
+            return Response(
+                {"title": ["A category with this name already exists."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         return Response({
             "id": category.slug,
             "title": category.title,
             "slug": category.slug,
             "image": category.image.url if category.image else None,
         }, status=status.HTTP_201_CREATED)
+
+
+class CategoryImageAdminAPIView(APIView):
+    permission_classes = [IsCategoryImageAdmin]
+
+    def permission_denied(self, request, message=None, code=None):
+        raise PermissionDenied(
+            detail=message or "Administrator access is required.",
+            code=code,
+        )
+
+
+class AdminCategoryImageAPI(CategoryImageAdminAPIView):
+    def put(self, request, pk):
+        return self.update_image(request, pk)
+
+    def patch(self, request, pk):
+        return self.update_image(request, pk)
+
+    def update_image(self, request, pk):
+        category = get_object_or_404(Category, pk=pk)
+        image = request.FILES.get("image")
+        if image is None:
+            return Response(
+                {"image": ["An image file is required."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        validate_image_upload(image, "image")
+        category.image = image
+        category.save(update_fields=["image"])
+        return Response({
+            "id": category.pk,
+            "title": category.title,
+            "slug": category.slug,
+            "image": category.image.url if category.image else None,
+        })
+
+
+class AdminCategoryImageRestoreAPI(CategoryImageAdminAPIView):
+    def post(self, request, pk):
+        category = get_object_or_404(Category, pk=pk)
+        try:
+            category.restore_original_image()
+        except DjangoValidationError as exc:
+            return Response(
+                {"detail": exc.messages},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response({
+            "id": category.pk,
+            "title": category.title,
+            "slug": category.slug,
+            "image": category.image.url,
+        })
 
 
 def category_filter_queryset(queryset, request):
@@ -622,6 +690,9 @@ class VendorServicesAPI(APIView):
                 {"detail": "Your vendor account is not verified. Services can be listed after your account is verified."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        price = request.data.get("price")
+        if price is None or not str(price).strip():
+            return Response({"price": ["Price is required."]}, status=status.HTTP_400_BAD_REQUEST)
         category = request.data.get("category") or request.data.get("category_id") or ""
         if isinstance(category, str) and category:
             category = category.strip()
@@ -632,7 +703,7 @@ class VendorServicesAPI(APIView):
             category=category,
             title=request.data.get("title", "").strip(),
             description=request.data.get("description", ""),
-            price=request.data.get("price", 0),
+            price=price,
             duration_minutes=request.data.get("duration_minutes", 60),
             service_type=request.data.get("service_type", "Store"),
             status=request.data.get("status", "Draft"),
@@ -815,6 +886,25 @@ class CashPaymentConfirmationAPI(APIView):
                     notification_type="Payment",
                     booking=booking,
                 )
+                if booking.commission_amount > 0:
+                    commission_message = (
+                        f"Commission Payable: You owe Rs. {booking.commission_amount:.2f} "
+                        f"in GlowNext commission for cash booking #{booking.bid}. "
+                        "Payment settlement details are not available in the current system."
+                    )
+                    already_notified = Notification.objects.filter(
+                        user=vendor_user,
+                        booking=booking,
+                        read=False,
+                        message__startswith="Commission Payable:",
+                    ).exists()
+                    if not already_notified:
+                        create_user_notification(
+                            vendor_user,
+                            commission_message,
+                            notification_type="Payment",
+                            booking=booking,
+                        )
         return Response(BookingSerializer(booking).data)
 
 
@@ -828,9 +918,7 @@ class VendorDashboardAPI(APIView):
         services = Service.objects.filter(vendor=vendor)
         bookings = visible_bookings(Booking.objects.filter(service__vendor=vendor))
         status_data = list(bookings.values("booking_status").annotate(total=Count("id")).order_by("booking_status"))
-        paid_bookings = bookings.filter(payment_status="Paid", booking_status="Completed")
-        total_earned = paid_bookings.aggregate(total=Sum("vendor_amount"))["total"] or 0
-        payout_total = Payout.objects.filter(vendor=vendor, status="Paid").aggregate(total=Sum("amount"))["total"] or 0
+        finance = get_vendor_finance_stats(vendor)
         rating = ServiceReview.objects.filter(service__vendor=vendor, active=True).aggregate(value=Avg("rating"))["value"] or 0
         return Response({
             "total_services": services.count(),
@@ -843,11 +931,19 @@ class VendorDashboardAPI(APIView):
             "completed_bookings": bookings.filter(booking_status="Completed").count(),
             "cancelled_bookings": bookings.filter(booking_status="Cancelled").count(),
             "declined_bookings": bookings.filter(booking_status="Declined").count(),
-            "revenue": float(total_earned),
-            "total_earned": float(total_earned),
-            "pending_earnings": float(bookings.filter(payment_status="Processing").aggregate(total=Sum("vendor_amount"))["total"] or 0),
-            "available_payout": float(max(total_earned - payout_total, 0)),
-            "total_paid_out": float(payout_total),
+            "revenue": float(finance["total_earnings"]),
+            "total_earned": float(finance["total_earnings"]),
+            "net_earnings": float(finance["net_earnings"]),
+            "eligible_payout_amount": float(finance["eligible_payout_amount"]),
+            "total_cash_collected": float(finance["total_cash_collected"]),
+            "total_khalti_payments": float(finance["total_khalti_payments"]),
+            "pending_earnings": float(finance["eligible_payout_amount"]),
+            "available_payout": float(finance["eligible_payout_amount"]),
+            "available_balance": float(finance["net_earnings"]),
+            "total_paid_out": float(finance["completed_payouts"]),
+            "commission_payable": float(finance["cash_commission_outstanding"]),
+            "commission_received": float(finance["cash_commission_received"]),
+            "commission_outstanding": float(finance["cash_commission_outstanding"]),
             "total_customers": bookings.values("customer").distinct().count(),
             "average_rating": round(float(rating), 1),
             "total_reviews": ServiceReview.objects.filter(service__vendor=vendor, active=True).count(),
@@ -860,20 +956,44 @@ class VendorDashboardAPI(APIView):
 
 
 def get_vendor_finance_stats(vendor_obj):
-    paid_bookings = Booking.objects.filter(
+    eligible_bookings = Booking.objects.filter(
         service__vendor=vendor_obj,
+        payment_status="Paid",
+        booking_status="Completed",
+        payment_method__in=["COD", "Khalti"],
+    )
+    total_earnings = eligible_bookings.aggregate(gross=Sum("total"))["gross"] or Decimal("0.00")
+    net_earnings = eligible_bookings.aggregate(net=Sum("vendor_amount"))["net"] or Decimal("0.00")
+
+    khalti_earnings = eligible_bookings.filter(payment_method="Khalti").aggregate(
+        net=Sum("vendor_amount"),
+    )["net"] or Decimal("0.00")
+    total_khalti_payments = Booking.objects.filter(
+        service__vendor=vendor_obj,
+        payment_method="Khalti",
         payment_status="Paid",
     ).exclude(
         booking_status__in=["Cancelled", "Declined"],
-    )
-    totals = paid_bookings.aggregate(
-        gross=Sum("total"),
+    ).aggregate(
+        total=Sum("total"),
+    )["total"] or Decimal("0.00")
+    khalti_commission = eligible_bookings.filter(payment_method="Khalti").aggregate(
         commission=Sum("commission_amount"),
+    )["commission"] or Decimal("0.00")
+
+    cash_bookings = eligible_bookings.filter(payment_method="COD")
+    total_cash_collected = cash_bookings.aggregate(gross=Sum("total"))["gross"] or Decimal("0.00")
+    cash_commission_payable = cash_bookings.aggregate(
+        commission=Sum("commission_amount"),
+    )["commission"] or Decimal("0.00")
+    cash_net_earnings = cash_bookings.aggregate(
         net=Sum("vendor_amount"),
-    )
-    total_sales = totals["gross"] or Decimal("0.00")
-    platform_commission = totals["commission"] or Decimal("0.00")
-    vendor_earnings = totals["net"] or Decimal("0.00")
+    )["net"] or Decimal("0.00")
+
+    cash_commission_received = get_internal_commission_received(vendor_obj)
+    cash_commission_outstanding = cash_commission_payable - cash_commission_received
+    if cash_commission_outstanding < Decimal("0.00"):
+        cash_commission_outstanding = Decimal("0.00")
 
     payouts = Payout.objects.filter(vendor=vendor_obj)
     
@@ -885,19 +1005,28 @@ def get_vendor_finance_stats(vendor_obj):
         status="Paid"
     ).aggregate(total=Sum("amount"))["total"] or Decimal("0.00")
 
-    available_balance = vendor_earnings - pending_payouts - completed_payouts
-    if available_balance < Decimal("0.00"):
-        available_balance = Decimal("0.00")
+    eligible_payout_amount = khalti_earnings - pending_payouts - completed_payouts
+    if eligible_payout_amount < Decimal("0.00"):
+        eligible_payout_amount = Decimal("0.00")
 
     return {
-        "total_sales": total_sales,
-        "platform_commission": platform_commission,
-        "vendor_earnings": vendor_earnings,
+        "total_earnings": total_earnings,
+        "net_earnings": net_earnings,
+        "total_khalti_payments": total_khalti_payments,
+        "total_cash_collected": total_cash_collected,
+        "platform_commission": khalti_commission + cash_commission_payable,
+        "khalti_earnings": khalti_earnings,
+        "khalti_commission": khalti_commission,
+        "cash_earnings": cash_net_earnings,
+        "cash_commission_payable": cash_commission_payable,
+        "cash_commission_received": cash_commission_received,
+        "cash_commission_outstanding": cash_commission_outstanding,
         "pending_payouts": pending_payouts,
         "completed_payouts": completed_payouts,
-        "available_balance": available_balance,
+        "eligible_payout_amount": eligible_payout_amount,
+        "available_balance": net_earnings,
+        "vendor_earnings": net_earnings,
     }
-
 
 class VendorPayoutsAPI(APIView):
     permission_classes = [IsAuthenticated]
@@ -929,25 +1058,26 @@ class VendorPayoutsAPI(APIView):
         
         try:
             req_amount = Decimal(str(request.data.get("amount", "0")))
-        except Exception:
+        except (ArithmeticError, TypeError, ValueError):
             return Response({"detail": "Invalid amount provided."}, status=status.HTTP_400_BAD_REQUEST)
 
+        if not req_amount.is_finite() or req_amount.as_tuple().exponent < -2:
+            return Response({"detail": "Enter a valid amount with no more than two decimal places."}, status=status.HTTP_400_BAD_REQUEST)
         if req_amount <= Decimal("0.00"):
             return Response({"detail": "Payout amount must be greater than zero."}, status=status.HTTP_400_BAD_REQUEST)
 
-        stats = get_vendor_finance_stats(vendor)
-        available = stats["available_balance"]
-
-        if req_amount > available:
-            return Response(
-                {"detail": f"Payout amount (Rs. {req_amount:.2f}) exceeds your current available balance of Rs. {available:.2f}."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         with transaction.atomic():
             VendorModel.objects.select_for_update().get(pk=vendor.pk)
+            if Payout.objects.filter(
+                vendor=vendor,
+                status__in=["Pending", "Approved", "Processing"],
+            ).exists():
+                return Response(
+                    {"detail": "You already have an active payout request. Wait until it is paid or rejected."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             stats = get_vendor_finance_stats(vendor)
-            available = stats["available_balance"]
+            available = stats["eligible_payout_amount"]
             if req_amount > available:
                 return Response(
                     {"detail": f"Payout amount (Rs. {req_amount:.2f}) exceeds your current available balance of Rs. {available:.2f}."},
@@ -989,14 +1119,128 @@ class VendorEarningsAPI(APIView):
         payouts = Payout.objects.filter(vendor=vendor).order_by("-requested_at", "-date")
         
         return Response({
-            "total_earned": stats["total_sales"],
+            "total_earned": stats["total_earnings"],
+            "net_earnings": stats["net_earnings"],
             "platform_commission": stats["platform_commission"],
-            "vendor_earnings": stats["vendor_earnings"],
-            "pending_earnings": stats["pending_payouts"],
+            "vendor_earnings": stats["khalti_earnings"] + stats["cash_earnings"],
+            "pending_earnings": stats["eligible_payout_amount"],
             "total_paid_out": stats["completed_payouts"],
-            "available_earnings": stats["available_balance"],
+            "available_earnings": stats["net_earnings"],
+            "eligible_payout_amount": stats["eligible_payout_amount"],
+            "total_khalti_payments": stats["total_khalti_payments"],
+            "total_cash_collected": stats["total_cash_collected"],
+            "commission_payable": stats["cash_commission_outstanding"],
+            "commission_received": stats["cash_commission_received"],
+            "commission_outstanding": stats["cash_commission_outstanding"],
             "payouts": PayoutSerializer(payouts, many=True).data,
         })
+
+
+class VendorCommissionPaymentAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        vendor, error = require_vendor(request)
+        if error is not None:
+            return error
+
+        try:
+            amount = Decimal(str(request.data.get("amount", "")))
+        except (ArithmeticError, TypeError, ValueError):
+            return Response(
+                {"amount": ["Enter a valid payment amount."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not amount.is_finite() or amount.as_tuple().exponent < -2:
+            return Response(
+                {"amount": ["Enter an amount with no more than two decimal places."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if amount <= Decimal("0.00"):
+            return Response(
+                {"amount": ["Payment amount must be greater than zero."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            request_id = uuid.UUID(str(request.data.get("request_id", "")))
+        except (AttributeError, TypeError, ValueError):
+            return Response(
+                {"request_id": ["A valid payment request reference is required."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        reference = f"COM-{request_id.hex}"
+        vendor_message = build_internal_commission_settlement_message(amount, reference)
+        with transaction.atomic():
+            locked_vendor = (
+                VendorModel.objects.select_for_update()
+                .select_related("user")
+                .get(pk=vendor.pk)
+            )
+            previous = Notification.objects.filter(
+                user=locked_vendor.user,
+                notification_type="Payment",
+                message__endswith=f"Ref: {reference}",
+            ).first()
+            if previous is not None:
+                parsed_previous = parse_internal_commission_settlement_message(previous.message)
+                if parsed_previous is None or parsed_previous[0] != amount:
+                    return Response(
+                        {"detail": "This payment reference was already used with a different amount."},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                already_recorded = True
+            else:
+                finance = get_vendor_finance_stats(locked_vendor)
+                outstanding = finance["cash_commission_outstanding"]
+                if amount > outstanding:
+                    return Response(
+                        {
+                            "amount": [
+                                f"Payment amount cannot exceed the outstanding commission of Rs. {outstanding:.2f}."
+                            ]
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                admins = list(UserModel.objects.filter(is_staff=True))
+                if not admins:
+                    return Response(
+                        {"detail": "No admin account is available to receive the commission notification."},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+
+                Notification.objects.create(
+                    user=locked_vendor.user,
+                    message=vendor_message,
+                    notification_type="Payment",
+                )
+                for admin_user in admins:
+                    Notification.objects.create(
+                        user=admin_user,
+                        message=(
+                            f"Internal commission adjustment: {locked_vendor.store_name} "
+                            f"(vendor ID {locked_vendor.pk}) recorded Rs. {amount:.2f}. "
+                            f"Reference: {reference}. This is an internal ledger adjustment."
+                        ),
+                        notification_type="Payment",
+                    )
+                already_recorded = False
+
+            updated_finance = get_vendor_finance_stats(locked_vendor)
+
+        return Response(
+            {
+                "message": "Internal commission adjustment recorded.",
+                "already_recorded": already_recorded,
+                "reference": reference,
+                "commission_received": updated_finance["cash_commission_received"],
+                "commission_outstanding": updated_finance["cash_commission_outstanding"],
+                "commission_payable": updated_finance["cash_commission_outstanding"],
+            },
+            status=status.HTTP_200_OK if already_recorded else status.HTTP_201_CREATED,
+        )
 
 
 class VendorProfileAPI(APIView):
@@ -1144,7 +1388,7 @@ class PendingVendorsAPI(APIView):
 class VendorDetailAPI(APIView):
     def get(self, request, slug):
         vendor = get_object_or_404(VendorModel, slug=slug, verification_status="Verified")
-        serializer = PublicVendorSerializer(vendor)
+        serializer = PublicVendorDetailSerializer(vendor)
         return Response(serializer.data)
 
 
@@ -1751,6 +1995,15 @@ class CustomerDisputeListCreateAPI(APIView):
             .select_related("vendor", "booking", "booking__service")
             .order_by("-date")
         )
+        status_filter = request.query_params.get("status")
+        if status_filter:
+            valid_statuses = {value for value, _ in DISPUTE_STATUS}
+            if status_filter not in valid_statuses:
+                return Response({"status": ["Choose a valid dispute status."]}, status=status.HTTP_400_BAD_REQUEST)
+            if status_filter == "Closed":
+                disputes = disputes.filter(status__in=("Resolved", "Rejected", "Closed"))
+            else:
+                disputes = disputes.filter(status=status_filter)
         serializer = DisputeSerializer(disputes, many=True, context={"request": request})
         return Response(serializer.data)
 
@@ -1775,14 +2028,13 @@ class CustomerDisputeListCreateAPI(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if Dispute.objects.filter(booking=booking, customer=request.user).exclude(
-            status__in=("Resolved", "Rejected", "Closed")
-        ).exists():
-            return Response(
-                {"detail": "An active dispute already exists for this booking."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
+        with transaction.atomic():
+            booking = Booking.objects.select_for_update().get(pk=booking.pk)
+            if Dispute.objects.filter(booking=booking).exists():
+                return Response(
+                    {"detail": "A dispute has already been raised for this booking."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         vendor = booking.service.vendor if booking.service else None
         if vendor is None:
             return Response(
@@ -1870,6 +2122,15 @@ class VendorDisputeListAPI(APIView):
             .select_related("customer", "booking", "booking__service")
             .order_by("-date")
         )
+        status_filter = request.query_params.get("status")
+        if status_filter:
+            valid_statuses = {value for value, _ in DISPUTE_STATUS}
+            if status_filter not in valid_statuses:
+                return Response({"status": ["Choose a valid dispute status."]}, status=status.HTTP_400_BAD_REQUEST)
+            if status_filter == "Closed":
+                disputes = disputes.filter(status__in=("Resolved", "Rejected", "Closed"))
+            else:
+                disputes = disputes.filter(status=status_filter)
         serializer = DisputeSerializer(disputes, many=True, context={"request": request})
         return Response(serializer.data)
 
@@ -2017,7 +2278,10 @@ class AdminDisputeListAPI(APIView):
 
         status_filter = request.query_params.get("status")
         if status_filter:
-            disputes = disputes.filter(status=status_filter)
+            if status_filter == "Closed":
+                disputes = disputes.filter(status__in=("Resolved", "Rejected", "Closed"))
+            else:
+                disputes = disputes.filter(status=status_filter)
 
         reason_filter = request.query_params.get("reason")
         if reason_filter:
@@ -2057,7 +2321,11 @@ class AdminDisputeDetailAPI(APIView):
         dispute = get_object_or_404(Dispute, pk=pk)
         old_status = dispute.status
 
-        allowed_fields = ("status", "admin_response", )
+        allowed_fields = ("status", "admin_response", "resolution")
+        previous = {
+            "admin_response": dispute.admin_response,
+            "resolution": dispute.resolution,
+        }
         changed = []
         for field in allowed_fields:
             if field in request.data:
@@ -2085,12 +2353,34 @@ class AdminDisputeDetailAPI(APIView):
             action_parts.append("Admin response updated")
        
 
-        if old_status != new_status and dispute.customer:
+        details_changed = any(
+            field in request.data and previous[field] != getattr(dispute, field)
+            for field in previous
+        )
+        if dispute.customer and (
+            old_status != new_status
+            or (new_status == "Rejected" and details_changed)
+        ):
+            if new_status == "Rejected":
+                message = (
+                    f"Your dispute (ID: {dispute.did}) for booking "
+                    f"{dispute.booking.bid if dispute.booking else 'N/A'} "
+                    "has been rejected by an admin."
+                )
+            else:
+                message = (
+                    f"Your dispute (ID: {dispute.did}) status has been updated "
+                    f"to '{new_status}'."
+                )
+            if dispute.admin_response:
+                message += f" Admin response: {dispute.admin_response}"
+            if dispute.resolution:
+                message += f" Resolution details: {dispute.resolution}"
             create_user_notification(
                 dispute.customer,
-                f"Your dispute (ID: {dispute.did}) status has been updated to '{new_status}'. "
-                + (f"Admin response: {dispute.admin_response}" if dispute.admin_response else ""),
+                message,
                 notification_type="General",
+                booking=dispute.booking,
             )
 
         if new_status in ("Resolved", "Rejected", "Closed") and dispute.vendor and dispute.vendor.user:

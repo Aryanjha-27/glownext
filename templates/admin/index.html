@@ -5,7 +5,7 @@
 <div class="row mb-4">
   <div class="col-lg-12">
     <div class="card card-outline card-primary h-100 shadow-sm">
-      <div class="card-header"><h3 class="card-title">Top 5 Performing Vendors</h3><span class="float-right text-muted small">Paid earnings</span></div>
+      <div class="card-header"><h3 class="card-title">Top 5 Performing Vendors</h3><span class="float-right text-muted small"></span></div>
       <div class="card-body">
         {% if analytics.top_vendors %}
         <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Vendor</th><th>Orders</th><th class="text-right">Earnings</th></tr></thead><tbody>
@@ -17,9 +17,25 @@
   </div>
 </div>
 <div class="row mb-4">
-  <div class="col-md-4 mb-3 mb-md-0"><div class="card border-0 border-start border-4 border-info shadow-sm"><div class="card-body"><p class="mb-1 text-muted text-uppercase small font-weight-bold">Total Customers</p><h2 class="mb-0 font-weight-bold">{{ analytics.total_customers }}</h2></div></div></div>
-  <div class="col-md-4 mb-3 mb-md-0"><div class="card border-0 border-start border-4 border-success shadow-sm"><div class="card-body"><p class="mb-1 text-muted text-uppercase small font-weight-bold">Total Vendors</p><h2 class="mb-0 font-weight-bold">{{ analytics.total_vendors }}</h2></div></div></div>
-  <div class="col-md-4 mb-3 mb-md-0"><div class="card border-0 border-start border-4 border-primary shadow-sm"><div class="card-body"><p class="mb-1 text-muted text-uppercase small font-weight-bold">GlowNext Commission Earned</p><h2 class="mb-0 font-weight-bold">Rs. {{ analytics.total_platform_commission|floatformat:2 }}</h2></div></div></div>
+  <div class="col-md-3 mb-3 mb-md-0"><div class="card border-0 border-start border-4 border-info shadow-sm"><div class="card-body"><p class="mb-1 text-muted text-uppercase small font-weight-bold">Total Customers</p><h2 class="mb-0 font-weight-bold">{{ analytics.total_customers }}</h2></div></div></div>
+  <div class="col-md-3 mb-3 mb-md-0"><div class="card border-0 border-start border-4 border-success shadow-sm"><div class="card-body"><p class="mb-1 text-muted text-uppercase small font-weight-bold">Total Vendors</p><h2 class="mb-0 font-weight-bold">{{ analytics.total_vendors }}</h2></div></div></div>
+  <div class="col-md-3 mb-3 mb-md-0"><div class="card border-0 border-start border-4 border-primary shadow-sm"><div class="card-body"><p class="mb-1 text-muted text-uppercase small font-weight-bold">Commission Earned</p><h2 class="mb-0 font-weight-bold">Rs. {{ analytics.total_platform_commission|floatformat:2 }}</h2></div></div></div>
+  <div class="col-md-3 mb-3 mb-md-0"><div class="card border-0 border-start border-4 border-warning shadow-sm"><div class="card-body"><p class="mb-1 text-muted text-uppercase small font-weight-bold">Commission Outstanding</p><h2 class="mb-0 font-weight-bold">Rs. {{ analytics.total_commission_outstanding|floatformat:2 }}</h2></div></div></div>
+</div>
+<div class="row mb-4">
+  <div class="col-lg-12">
+    <div class="card card-outline card-primary shadow-sm">
+      <div class="card-header"><h3 class="card-title">Vendor Commission Payable</h3></div>
+      <div class="card-body">
+        {% if analytics.vendor_commissions %}
+        <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Vendor</th><th class="text-right">Internal Adjustments</th><th class="text-right">Outstanding</th></tr></thead><tbody>
+          {% for vendor in analytics.vendor_commissions %}<tr><td>{{ vendor.vendor_name|default:"Unknown" }}</td><td class="text-right">Rs. {{ vendor.received|floatformat:2 }}</td><td class="text-right">Rs. {{ vendor.outstanding|floatformat:2 }}</td></tr>{% endfor %}
+        </tbody></table></div>
+        {% else %}<p class="mb-0 text-muted">No confirmed cash commission is outstanding.</p>{% endif %}
+        <p class="mt-3 mb-0 small text-muted">These entries are internal ledger adjustments, not confirmations of an external funds transfer.</p>
+      </div>
+    </div>
+  </div>
 </div>
 <div class="row mb-4">
   <div class="col-lg-12">

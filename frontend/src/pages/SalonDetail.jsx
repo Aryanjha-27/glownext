@@ -43,6 +43,9 @@ export default function SalonDetail() {
   const reviews = vendor.reviews ?? [];
   const operatingDays = Array.isArray(vendor.operating_days) ? vendor.operating_days : [];
   const hasOpeningHours = vendor.opening_time && vendor.closing_time && operatingDays.length > 0;
+  const address = vendor.address?.trim()
+    || [vendor.city, vendor.country].filter(Boolean).join(", ");
+  const phone = vendor.phone?.trim() ?? "";
 
   return (
     <div>
@@ -86,6 +89,26 @@ export default function SalonDetail() {
             {vendor.description || "Welcome to our beauty studio! Book your appointments online."}
           </p>
         </div>
+
+        <section className="gn-card mt-6 max-w-3xl border border-border p-5">
+          <h2 className="font-bold text-lg text-foreground">Salon contact</h2>
+          <dl className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Address</dt>
+              <dd className="mt-1 break-words text-sm text-foreground">{address || "Not provided"}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Phone</dt>
+              <dd className="mt-1 text-sm text-foreground">
+                {phone ? (
+                  <a className="underline underline-offset-2" href={`tel:${phone.replace(/[^\d+]/g, "")}`}>
+                    {phone}
+                  </a>
+                ) : "Not provided"}
+              </dd>
+            </div>
+          </dl>
+        </section>
 
         {hasOpeningHours ? (
           <div className="mt-6 max-w-3xl">

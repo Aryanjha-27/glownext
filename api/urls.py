@@ -1,6 +1,8 @@
 from django.urls import path
 
 from .views import (
+    AdminCategoryImageAPI,
+    AdminCategoryImageRestoreAPI,
     AdminAnalyticsAPI,
     AdminDashboardAPI,
     AdminDisputeDetailAPI,
@@ -25,6 +27,7 @@ from .views import (
     ServicesAPI,
     VendorDetailAPI,
     VendorBookingsAPI,
+    VendorCommissionPaymentAPI,
     VendorDashboardAPI,
     VendorDisputeDetailAPI,
     VendorDisputeListAPI,
@@ -52,6 +55,8 @@ urlpatterns = [
 
     path("admin/dashboard/", AdminDashboardAPI.as_view()),
     path("admin/analytics/", AdminAnalyticsAPI.as_view()),
+    path("admin/categories/<int:pk>/image/", AdminCategoryImageAPI.as_view()),
+    path("admin/categories/<int:pk>/restore-image/", AdminCategoryImageRestoreAPI.as_view()),
     path("admin/disputes/", AdminDisputeListAPI.as_view()),
     path("admin/disputes/<int:pk>/", AdminDisputeDetailAPI.as_view()),
 
@@ -71,6 +76,7 @@ urlpatterns = [
 
     path("vendor/dashboard/", VendorDashboardAPI.as_view()),
     path("vendor/earnings/", VendorEarningsAPI.as_view()),
+    path("vendor/commission-payments/", VendorCommissionPaymentAPI.as_view()),
     path("vendor/payouts/", VendorPayoutsAPI.as_view()),
     path("vendor/payouts/<str:pk>/", VendorPayoutsAPI.as_view()),
     path("vendor/services/", VendorServicesAPI.as_view()),

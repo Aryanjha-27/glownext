@@ -1,7 +1,9 @@
 from decimal import Decimal
+from pathlib import Path
 
 from django.db import models
 from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.conf import settings
 from shortuuid.django_fields import ShortUUIDField
@@ -70,11 +72,41 @@ class Category(models.Model):
     title = models.CharField(max_length=255, unique=True)
     slug = models.SlugField(blank=True, unique=True)
     image = models.FileField(upload_to="category", null=True, blank=True)
+    original_image = models.FileField(
+        upload_to="category/original",
+        null=True,
+        blank=True,
+        editable=False,
+    )
 
     def save(self, *args, **kwargs):
         if not self.slug:
             self.slug = slugify(self.title)
+        if self._state.adding and self.image and not self.original_image:
+            image_file = self.image
+            image_file.open("rb")
+            image_content = image_file.read()
+            image_file.seek(0)
+            self.original_image = ContentFile(
+                image_content,
+                name=Path(image_file.name).name,
+            )
+        elif self.pk:
+            original_name = type(self).objects.values_list(
+                "original_image",
+                flat=True,
+            ).get(pk=self.pk)
+            self.original_image = original_name or None
         super().save(*args, **kwargs)
+
+    def restore_original_image(self):
+        if (
+            not self.original_image
+            or not self.original_image.storage.exists(self.original_image.name)
+        ):
+            raise ValidationError("The original category image is unavailable.")
+        self.image = self.original_image.name
+        self.save(update_fields=["image"])
 
     def __str__(self):
         return self.title

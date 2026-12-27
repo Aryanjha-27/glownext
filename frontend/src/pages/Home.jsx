@@ -6,9 +6,6 @@ import { EmptyState } from "@/components/EmptyState";
 import { imageUrl } from "@/utils/imageUrl";
 
 import hero from "@/assets/hero.jpg";
-import catSpa from "@/assets/cat-spa.jpg";
-
-const fallbackCategoryArt = [catSpa];
 
 
 export default function Home() {
@@ -111,23 +108,34 @@ export default function Home() {
             </div>
           ) : categories && categories.length > 0 ? (
             <div className="mt-8 grid grid-cols-2 gap-6 md:grid-cols-4">
-              {categories.map((c, i) => (
-                <Link
-                  key={String(c.id)}
-                  to={`/services?category=${encodeURIComponent(c.slug ?? String(c.id))}`}
-                  className="group relative overflow-hidden rounded-3xl border border-border"
-                >
-                  <img
-                    src={imageUrl(c.image) ?? fallbackCategoryArt[i % fallbackCategoryArt.length]}
-                    alt={c.title}
-                    loading="lazy"
-                    className="aspect-[4/5] w-full object-cover transition duration-500 group-hover:scale-105"
-                  />
-                  <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/90 to-transparent p-4 font-display text-xl text-cream">
-                    {c.title}
-                  </span>
-                </Link>
-              ))}
+              {categories.map((c) => {
+                const categoryImage = imageUrl(c.image);
+                return (
+                  <Link
+                    key={String(c.id)}
+                    to={`/services?category=${encodeURIComponent(c.slug ?? String(c.id))}`}
+                    className="group relative overflow-hidden rounded-3xl border border-border"
+                  >
+                    {categoryImage ? (
+                      <img
+                        src={categoryImage}
+                        alt={c.title}
+                        loading="lazy"
+                        className="aspect-[4/5] w-full object-cover transition duration-500 group-hover:scale-105"
+                      />
+                    ) : (
+                      <div className="grid aspect-[4/5] w-full place-items-center bg-secondary">
+                        <span className="font-display text-5xl text-primary" aria-hidden="true">
+                          {c.title.trim().charAt(0).toUpperCase()}
+                        </span>
+                      </div>
+                    )}
+                    <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/90 to-transparent p-4 font-display text-xl text-cream">
+                      {c.title}
+                    </span>
+                  </Link>
+                );
+              })}
             </div>
           ) : (
             <div className="mt-8">

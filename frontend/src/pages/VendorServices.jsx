@@ -22,7 +22,7 @@ export default function VendorServices() {
 
 function VendorServicesContent() {
   const navigate = useNavigate();
-  const { confirm } = useNotifications();
+  const { confirm, notify } = useNotifications();
   const [services, setServices] = useState([]);
   const [categories, setCategories] = useState([]);
   const [form, setForm] = useState(emptyForm);
@@ -36,14 +36,26 @@ function VendorServicesContent() {
   const [categoryTitle, setCategoryTitle] = useState("");
   const [categoryImage, setCategoryImage] = useState(null);
   const [categoryBusy, setCategoryBusy] = useState(false);
+  const categoryImageInput = useRef(null);
   const nextPhotoKey = useRef(0);
   const photosRef = useRef([]);
+  const normalizedCategoryTitle = categoryTitle.trim().toLowerCase();
+  const existingCategoryTitle = categories.some(
+    (category) => category.title.toLowerCase() === normalizedCategoryTitle,
+  );
+  const canSetCategoryImage = Boolean(normalizedCategoryTitle) && !existingCategoryTitle;
 
   useEffect(() => {
     photosRef.current = photos;
   }, [photos]);
 
   useEffect(() => () => photosRef.current.forEach(releasePreview), []);
+
+  useEffect(() => {
+    if (canSetCategoryImage) return;
+    setCategoryImage(null);
+    if (categoryImageInput.current) categoryImageInput.current.value = "";
+  }, [canSetCategoryImage]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -153,6 +165,12 @@ function VendorServicesContent() {
       });
       return;
     }
+    if (categories.some((category) => category.title.toLowerCase() === title.toLowerCase())) {
+      setCategoryError({
+        fieldErrors: { title: ["This category already exists. Select it from the list; only admins can change its photo."] },
+      });
+      return;
+    }
     setCategoryBusy(true);
     setCategoryError(null);
     try {
@@ -164,6 +182,7 @@ function VendorServicesContent() {
       setForm((current) => ({ ...current, category_id: category.title }));
       setCategoryTitle("");
       setCategoryImage(null);
+      if (categoryImageInput.current) categoryImageInput.current.value = "";
     } catch (requestError) {
       setCategoryError(requestError);
     } finally {
@@ -212,6 +231,10 @@ function VendorServicesContent() {
       navigate("/vendor/dashboard");
     } catch (requestError) {
       setError(requestError);
+      const priceError = requestError?.fieldErrors?.price;
+      if (priceError) {
+        notify("error", Array.isArray(priceError) ? priceError.join(" ") : priceError);
+      }
     } finally {
       setBusy(false);
     }
@@ -242,13 +265,28 @@ function VendorServicesContent() {
       {error ? <div className="mt-6"><ErrorMessage error={error} onRetry={load} /></div> : null}
 
       <div className="mt-8 grid gap-8 lg:grid-cols-[1fr_1.25fr]">
-        <form onSubmit={submit} onInvalidCapture={(event) => recordInvalidField(event, setError)} className="gn-card space-y-4 border border-border p-6">
+        <form
+          onSubmit={submit}
+          onInvalidCapture={(event) => {
+            const field = event.target;
+            recordInvalidField(event, setError);
+            if (field.name === "price") {
+              notify(
+                "error",
+                field.validity.valueMissing
+                  ? "Service price is required."
+                  : field.validationMessage || "Enter a valid service price.",
+              );
+            }
+          }}
+          className="gn-card space-y-4 border border-border p-6"
+        >
           <h2 className="font-display text-2xl">{editingSid ? "Edit service" : "List a new service"}</h2>
           <div className="text-xs text-muted-foreground">{isVerified ? "Your store is verified and can publish services." : "You can save drafts now. Publishing is available after admin verification."}</div>
           <label className="gn-label">Service title<input name="title" required aria-invalid={Boolean(error?.fieldErrors?.title)} aria-describedby={error?.fieldErrors?.title ? "service-title-error" : undefined} className="gn-input mt-1.5 w-full" value={form.title} onChange={(event) => update("title", event.target.value)} /><FieldError error={error} name="title" id="service-title-error" /></label>
           <label className="gn-label">Description<textarea name="description" required aria-invalid={Boolean(error?.fieldErrors?.description)} aria-describedby={error?.fieldErrors?.description ? "service-description-error" : undefined} className="gn-input mt-1.5 w-full" rows="4" value={form.description} onChange={(event) => update("description", event.target.value)} /><FieldError error={error} name="description" id="service-description-error" /></label>
           <div className="grid gap-3 sm:grid-cols-1">
-            <label className="gn-label">Price<input name="price" required type="number" min="0" step="0.01" aria-invalid={Boolean(error?.fieldErrors?.price)} aria-describedby={error?.fieldErrors?.price ? "service-price-error" : undefined} className="gn-input mt-1.5 w-full" value={form.price} onChange={(event) => update("price", event.target.value)} /><FieldError error={error} name="price" id="service-price-error" /></label>
+            <label className="gn-label">Price (required)<input name="price" required type="number" min="0" step="0.01" aria-invalid={Boolean(error?.fieldErrors?.price)} aria-describedby={error?.fieldErrors?.price ? "service-price-error" : undefined} className="gn-input mt-1.5 w-full" value={form.price} onChange={(event) => update("price", event.target.value)} /><FieldError error={error} name="price" id="service-price-error" /></label>
           </div>
           <label className="gn-label">Service duration (minutes)<input name="duration_minutes" required type="number" min="1" step="1" aria-invalid={Boolean(error?.fieldErrors?.duration_minutes)} aria-describedby={error?.fieldErrors?.duration_minutes ? "service-duration-error" : undefined} className="gn-input mt-1.5 w-full" value={form.duration_minutes} onChange={(event) => update("duration_minutes", event.target.value)} /><FieldError error={error} name="duration_minutes" id="service-duration-error" /></label>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -256,8 +294,11 @@ function VendorServicesContent() {
             <label className="gn-label">Service type<select name="service_type" aria-invalid={Boolean(error?.fieldErrors?.service_type)} aria-describedby={error?.fieldErrors?.service_type ? "service-type-error" : undefined} className="gn-input mt-1.5 w-full" value={form.service_type} onChange={(event) => update("service_type", event.target.value)}><option value="Store">Store visit</option><option value="Home">Home visit</option><option value="Both">Home and store</option></select><FieldError error={error} name="service_type" id="service-type-error" /></label>
           </div>
           <div className="rounded-xl border border-border bg-secondary/20 p-3">
-            <label className="gn-label">Create a category<input name="title" aria-invalid={Boolean(categoryError?.fieldErrors?.title)} aria-describedby={categoryError?.fieldErrors?.title ? "new-category-title-error" : undefined} className="gn-input mt-1.5 w-full" value={categoryTitle} onChange={(event) => { setCategoryTitle(event.target.value); setCategoryError((current) => clearFieldError(current, "title")); }} placeholder="e.g. Hair Care" /><FieldError error={categoryError} name="title" id="new-category-title-error" /></label>
-            <label className="gn-label mt-2">Category photo<input name="image" type="file" accept="image/*" aria-invalid={Boolean(categoryError?.fieldErrors?.image)} aria-describedby={categoryError?.fieldErrors?.image ? "new-category-image-error" : undefined} className="gn-input mt-1.5 w-full" onChange={(event) => { setCategoryImage(event.target.files?.[0] ?? null); setCategoryError((current) => clearFieldError(current, "image")); }} /><FieldError error={categoryError} name="image" id="new-category-image-error" /></label>
+            <label className="gn-label">Create a category<input name="title" aria-invalid={Boolean(categoryError?.fieldErrors?.title)} aria-describedby={categoryError?.fieldErrors?.title ? "new-category-title-error" : undefined} className="gn-input mt-1.5 w-full" value={categoryTitle} onChange={(event) => { setCategoryTitle(event.target.value); setCategoryImage(null); if (categoryImageInput.current) categoryImageInput.current.value = ""; setCategoryError((current) => clearFieldError(current, "title")); }} placeholder="e.g. Hair Care" /><FieldError error={categoryError} name="title" id="new-category-title-error" /></label>
+            <label className="gn-label mt-2">Initial category photo (optional)<input ref={categoryImageInput} name="image" type="file" accept="image/*" disabled={!canSetCategoryImage} aria-invalid={Boolean(categoryError?.fieldErrors?.image)} aria-describedby={!canSetCategoryImage ? "category-photo-permissions" : categoryError?.fieldErrors?.image ? "new-category-image-error" : undefined} className="gn-input mt-1.5 w-full" onChange={(event) => { setCategoryImage(event.target.files?.[0] ?? null); setCategoryError((current) => clearFieldError(current, "image")); }} /><FieldError error={categoryError} name="image" id="new-category-image-error" /></label>
+            <p id="category-photo-permissions" className="mt-1 text-xs text-muted-foreground">
+              Add a photo when creating a new category. Only administrators can change it afterward.
+            </p>
             {categoryError ? <ErrorMessage error={categoryError} /> : null}
             <button type="button" onClick={addCategory} disabled={categoryBusy || !categoryTitle.trim()} className="gn-btn gn-btn-outline mt-2">{categoryBusy ? "Creating..." : "Create Category"}</button>
           </div>

@@ -49,6 +49,21 @@ function DisputeDetailContent() {
           </div>
           
           {dispute.vendor_response ? <div className="mt-5 border-t border-border pt-4"><strong>Vendor response</strong><p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{dispute.vendor_response}</p></div> : null}
+          {dispute.admin_response || dispute.resolution ? (
+            <div className="mt-5 rounded-xl border border-primary/20 bg-primary/5 p-4">
+              <h2 className="font-semibold">Admin decision</h2>
+              {dispute.resolution ? (
+                <p className="mt-2 whitespace-pre-wrap text-sm">
+                  <strong>Outcome: </strong>{dispute.resolution}
+                </p>
+              ) : null}
+              {dispute.admin_response ? (
+                <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
+                  {dispute.admin_response}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
          
         </section>
         <section className="gn-card border border-border p-6">

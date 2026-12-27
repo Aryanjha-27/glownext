@@ -47,16 +47,8 @@ export default function ServiceDetail() {
     : service.thumbnail
       ? [{ id: "legacy", image: service.thumbnail, is_primary: true }]
       : [];
-  const vendorAddress = [
-    service.vendor?.address,
-    service.vendor?.user?.profile?.address,
-    service.vendor?.city,
-    service.vendor?.country,
-  ]
-    .map((part) => part?.trim())
-    .filter(Boolean)
-    .filter((part, index, parts) => parts.indexOf(part) === index)
-    .join(", ");
+  const vendorAddress = service.vendor?.address?.trim()
+    || [service.vendor?.city, service.vendor?.country].filter(Boolean).join(", ");
   const operatingDays = Array.isArray(service.vendor?.operating_days)
     ? service.vendor.operating_days
     : [];

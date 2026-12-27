@@ -3,6 +3,52 @@ from django.utils import timezone
 from django.utils.html import format_html
 from django.utils.text import Truncator
 from vendor import models as vendor_models
+from userauth.models import Notification
+
+
+def notify_payout_status(payout):
+    if not payout.vendor or not payout.vendor.user:
+        return
+    status_message = {
+        "Approved": "was approved and is awaiting processing.",
+        "Processing": "is being processed.",
+        "Paid": "has been paid.",
+        "Rejected": "was rejected.",
+    }.get(payout.status)
+    if not status_message:
+        return
+    Notification.objects.create(
+        user=payout.vendor.user,
+        message=f"Your payout request {payout.pid} for Rs. {payout.amount:.2f} {status_message}",
+        notification_type="Payment",
+    )
+from userauth.models import Notification
+
+
+def notify_dispute_customer(dispute):
+    if not dispute.customer:
+        return
+    booking_id = dispute.booking.bid if dispute.booking else "N/A"
+    if dispute.status == "Rejected":
+        message = (
+            f"Your dispute (ID: {dispute.did}) for booking {booking_id} "
+            "has been rejected by an admin."
+        )
+    else:
+        message = (
+            f"Your dispute (ID: {dispute.did}) for booking {booking_id} "
+            f"has been updated to '{dispute.status}' by an admin."
+        )
+    if dispute.admin_response:
+        message += f" Admin response: {dispute.admin_response}"
+    if dispute.resolution:
+        message += f" Resolution details: {dispute.resolution}"
+    Notification.objects.create(
+        user=dispute.customer,
+        message=message,
+        notification_type="General",
+        booking=dispute.booking,
+    )
 class DisputeAdmin(admin.ModelAdmin):
 
     def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
@@ -82,6 +128,7 @@ class DisputeAdmin(admin.ModelAdmin):
                     dispute.resolved_by = request.user
                     dispute.resolved_at = timezone.now()
                 dispute.save(update_fields=["status", "updated", "resolved_by", "resolved_at"])
+                notify_dispute_customer(dispute)
                 updated += 1
         self.message_user(request, f"{updated} dispute(s) updated to '{new_status}'.")
 
@@ -105,12 +152,13 @@ class DisputeAdmin(admin.ModelAdmin):
         return False
 
     def save_model(self, request, obj, form, change):
+        old_status = None
         if change:
             try:
                 old = vendor_models.Dispute.objects.get(pk=obj.pk)
                 old_status = old.status
             except vendor_models.Dispute.DoesNotExist:
-                old_status = None
+                pass
 
             resolved_status = obj.status in ("Resolved", "Rejected", "Closed")
             status_changed_to_resolved = resolved_status and old_status != obj.status
@@ -126,6 +174,17 @@ class DisputeAdmin(admin.ModelAdmin):
                 obj.resolved_at = timezone.now()
 
         super().save_model(request, obj, form, change)
+        if change and (
+            old_status != obj.status
+            or (
+                obj.status == "Rejected"
+                and any(
+                    field_name in form.changed_data
+                    for field_name in ("admin_response", "resolution")
+                )
+            )
+        ):
+            notify_dispute_customer(obj)
 
 
 class VendorAdmin(admin.ModelAdmin):
@@ -292,6 +351,7 @@ class PayoutAdmin(admin.ModelAdmin):
             if payout.status in {"Pending", "Processing"}:
                 payout.status = "Approved"
                 payout.save(update_fields=["status"])
+                notify_payout_status(payout)
                 updated += 1
         self.message_user(request, f"{updated} payout(s) marked as Approved.")
     mark_approved.short_description = "Approve selected payouts"
@@ -302,6 +362,7 @@ class PayoutAdmin(admin.ModelAdmin):
             if payout.status in {"Pending", "Approved"}:
                 payout.status = "Processing"
                 payout.save(update_fields=["status"])
+                notify_payout_status(payout)
                 updated += 1
         self.message_user(request, f"{updated} payout(s) marked as Processing.")
     mark_processing.short_description = "Mark selected payouts as Processing"
@@ -314,6 +375,7 @@ class PayoutAdmin(admin.ModelAdmin):
             payout.processed_at = now
             payout.processed_by = request.user
             payout.save(update_fields=["status", "processed_at", "processed_by"])
+            notify_payout_status(payout)
             updated += 1
         self.message_user(request, f"{updated} payout(s) marked as Paid.")
     mark_paid.short_description = "Mark selected payouts as Paid"
@@ -326,15 +388,24 @@ class PayoutAdmin(admin.ModelAdmin):
                 payout.processed_by = request.user
                 payout.processed_at = timezone.now()
                 payout.save(update_fields=["status", "processed_by", "processed_at"])
+                notify_payout_status(payout)
                 updated += 1
         self.message_user(request, f"{updated} payout(s) marked as Rejected.")
     mark_rejected.short_description = "Reject selected payouts"
 
     def save_model(self, request, obj, form, change):
+        old_status = None
+        if change:
+            try:
+                old_status = vendor_models.Payout.objects.get(pk=obj.pk).status
+            except vendor_models.Payout.DoesNotExist:
+                pass
         if obj.status == "Paid" and not obj.processed_by:
             obj.processed_by = request.user
             obj.processed_at = timezone.now()
         super().save_model(request, obj, form, change)
+        if change and old_status != obj.status:
+            notify_payout_status(obj)
 
     def has_delete_permission(self, request, obj=None):
         return False

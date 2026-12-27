@@ -6,6 +6,7 @@ import { ErrorMessage } from "@/components/ErrorMessage";
 import { LoadingSpinner } from "@/components/LoadingSpinner";
 import { FieldError } from "@/components/FieldError";
 import { clearFieldError, recordInvalidField } from "@/utils/fieldErrors";
+import { imageUrl } from "@/utils/imageUrl";
 
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
@@ -79,10 +80,42 @@ function VendorProfileContent() {
 
   if (loading) return <LoadingSpinner label="Loading your store profile..." />;
 
+  const storePhoto = imageUrl(form.image);
+  const storeAddress = form.address || [form.city, form.country].filter(Boolean).join(", ");
+  const phone = form.user?.profile?.mobile ?? "";
+
   return (
     <div className="gn-container py-12">
       <p className="gn-eyebrow text-primary">Vendor Profile</p>
       <h1 className="mt-1 font-display text-4xl">Store profile</h1>
+      <section className="gn-card mt-6 flex max-w-2xl items-center gap-4 border border-border p-5">
+        {storePhoto ? (
+          <img
+            src={storePhoto}
+            alt={`${form.store_name || "Store"} photo`}
+            className="size-20 shrink-0 rounded-2xl object-cover"
+          />
+        ) : (
+          <div className="grid size-20 shrink-0 place-items-center rounded-2xl bg-secondary text-2xl font-bold text-foreground">
+            {form.store_name?.trim().charAt(0).toUpperCase() || "S"}
+          </div>
+        )}
+        <div className="min-w-0">
+          <h2 className="font-display text-xl text-foreground">{form.store_name || "Your store"}</h2>
+          <p className="mt-1 break-words text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">Address:</span>{" "}
+            {storeAddress || "Not provided"}
+          </p>
+          <p className="mt-1 break-words text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">Phone:</span>{" "}
+            {phone || "Not provided"}
+          </p>
+          <p className="mt-1 break-words text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">Email:</span>{" "}
+            {form.email || "Not provided"}
+          </p>
+        </div>
+      </section>
       <form onSubmit={submit} onInvalidCapture={(event) => recordInvalidField(event, setError)} className="gn-card mt-8 max-w-2xl space-y-4 border border-border p-6">
         {form.verification_status === "Rejected" ? (
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">

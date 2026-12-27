@@ -43,7 +43,8 @@ function VendorDashboardContent() {
     ["Total Services", stats.total_services, "fa-scissors"],
     ["Published Services", stats.published_services, "fa-eye"],
     ["Pending Bookings", stats.pending_bookings, "fa-clock"],
-    ["Paid Earnings", formatPrice(stats.total_earned), "fa-wallet"],
+    ["Earnings", formatPrice(stats.total_earned), "fa-wallet"],
+    ["Net Earnings", formatPrice(stats.net_earnings), "fa-sack-dollar"],
   ];
 
   return (
@@ -79,12 +80,30 @@ function VendorDashboardContent() {
 
       <div className="mt-8 grid gap-6 lg:grid-cols-[1.5fr_1fr]">
         <section className="gn-card border border-border p-6">
-          <h2 className="font-display text-2xl text-foreground">Earnings and payouts</h2>
+          <h2 className="font-display text-2xl text-foreground">Eligible Payout Amount</h2>
           <div className="mt-5 space-y-3 text-sm text-muted-foreground">
-            <p><strong className="text-foreground">Available:</strong> {formatPrice(stats.available_payout)}</p>
-            <p><strong className="text-foreground">Pending:</strong> {formatPrice(stats.pending_earnings)}</p>
-            <p><strong className="text-foreground">Paid out:</strong> {formatPrice(stats.total_paid_out)}</p>
+            <p><strong className="text-foreground">Available for payout:</strong> {formatPrice(stats.pending_earnings)}</p>
+            <p><strong className="text-foreground">Paid or requested payouts deducted:</strong> Yes</p>
           </div>
+        </section>
+        <section className="gn-card border border-border p-6">
+          <h2 className="font-display text-xl text-foreground">Commission Payable</h2>
+          <div className="mt-5 space-y-3 text-sm text-muted-foreground">
+            <p><strong className="text-foreground">Outstanding:</strong> {formatPrice(stats.commission_outstanding)}</p>
+            <p><strong className="text-foreground">Total Cash Collected:</strong> {formatPrice(stats.total_cash_collected)}</p>
+          </div>
+        </section>
+      </div>
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1fr]">
+        <section className="gn-card border border-border p-6">
+          <h2 className="font-display text-xl text-foreground">Available</h2>
+          <p className="mt-4 font-display text-3xl text-foreground">{formatPrice(stats.available_balance)}</p>
+          <p className="mt-2 text-xs text-muted-foreground">Net earnings from completed, paid Cash and Khalti bookings. Payout eligibility is calculated separately.</p>
+        </section>
+        <section className="gn-card border border-border p-6">
+          <h2 className="font-display text-xl text-foreground">Paid Out</h2>
+          <p className="mt-3 font-display text-2xl text-foreground">{formatPrice(stats.total_paid_out)}</p>
+          <p className="mt-1 text-xs text-muted-foreground">Successfully completed payouts only.</p>
           <div className="mt-5 space-y-2 text-xs text-muted-foreground">
             {payouts.slice(0, 3).map((payout) => <p key={payout.id}>Payout #{payout.id}: {formatPrice(payout.amount)} · {payout.status}</p>)}
             {!payouts.length ? <p>No payouts recorded yet.</p> : null}

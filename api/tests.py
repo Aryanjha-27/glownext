@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from decimal import Decimal
 from urllib.error import URLError
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 from django.contrib import admin
 from django.contrib.admin.sites import AdminSite
@@ -13,13 +14,21 @@ from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 from rest_framework.exceptions import ValidationError as APIValidationError
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate, APIRequestFactory, force_authenticate
 
-from api.views import MAX_IMAGE_UPLOAD_SIZE, validate_image_upload
+from api.views import (
+    CashPaymentConfirmationAPI,
+    KhaltiCallbackAPI,
+    MAX_IMAGE_UPLOAD_SIZE,
+    VendorCommissionPaymentAPI,
+    VendorEarningsAPI,
+    VendorPayoutsAPI,
+    validate_image_upload,
+)
 from store.models import Booking, Category, Service, ServiceImage
 from userauth.models import Notification, profile, user
 from vendor.admin import VendorAdmin
-from vendor.models import vendor
+from vendor.models import Payout, vendor
 
 
 class ApplicationAuditRegressionTests(TestCase):
@@ -75,6 +84,321 @@ class ApplicationAuditRegressionTests(TestCase):
             HTTP_AUTHORIZATION=f"Bearer {login.data['access']}",
         )
 
+    def test_cash_commission_is_outstanding_and_not_payout_eligible(self):
+        booking = Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-25",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="COD",
+            payment_status="Processing",
+            total=Decimal("1000.00"),
+        )
+        confirmation_request = APIRequestFactory().post(
+            f"/api/bookings/{booking.bid}/confirm-cash/",
+        )
+        force_authenticate(confirmation_request, user=self.customer)
+        confirmation = CashPaymentConfirmationAPI.as_view()(
+            confirmation_request,
+            bid=booking.bid,
+        )
+        self.assertEqual(confirmation.status_code, 200)
+        request = APIRequestFactory().get("/api/vendor/earnings/")
+        force_authenticate(request, user=self.vendor_user)
+        earnings = VendorEarningsAPI.as_view()(request).data
+
+        self.assertEqual(earnings["eligible_payout_amount"], Decimal("0.00"))
+        self.assertEqual(earnings["net_earnings"], Decimal("900.00"))
+        self.assertEqual(earnings["available_earnings"], Decimal("900.00"))
+        self.assertEqual(earnings["total_cash_collected"], Decimal("1000.00"))
+        self.assertEqual(earnings["commission_payable"], Decimal("100.00"))
+        self.assertEqual(earnings["commission_received"], Decimal("0.00"))
+        self.assertEqual(earnings["commission_outstanding"], Decimal("100.00"))
+
+        duplicate_request = APIRequestFactory().post(
+            "/api/vendor/payouts/",
+            {"amount": "1.00"},
+            format="json",
+        )
+        force_authenticate(duplicate_request, user=self.vendor_user)
+        payout_response = VendorPayoutsAPI.as_view()(duplicate_request)
+        self.assertEqual(payout_response.status_code, 400, payout_response.data)
+        self.assertFalse(Payout.objects.filter(vendor=self.vendor, amount=Decimal("1.00")).exists())
+        self.assertTrue(
+            Notification.objects.filter(
+                user=self.vendor_user,
+                booking=booking,
+                message__startswith="Commission Payable:",
+            ).exists()
+        )
+
+    def test_internal_commission_adjustment_updates_balance_and_is_idempotent(self):
+        Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-25",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="COD",
+            payment_status="Paid",
+            total=Decimal("1000.00"),
+        )
+        admin_user = user.objects.create_user(
+            email="finance-admin@example.test",
+            username="finance-admin",
+            password="Strong-Password-123!",
+            is_staff=True,
+        )
+        request_id = str(uuid4())
+
+        def submit(amount, payment_request_id):
+            request = APIRequestFactory().post(
+                "/api/vendor/commission-payments/",
+                {"amount": amount, "request_id": payment_request_id},
+                format="json",
+            )
+            force_authenticate(request, user=self.vendor_user)
+            return VendorCommissionPaymentAPI.as_view()(request)
+
+        first_response = submit("30.00", request_id)
+        self.assertEqual(first_response.status_code, 201, first_response.data)
+        self.assertEqual(first_response.data["commission_received"], Decimal("30.00"))
+        self.assertEqual(first_response.data["commission_outstanding"], Decimal("70.00"))
+        self.assertEqual(
+            Notification.objects.filter(
+                user=admin_user,
+                message__contains="Test Studio",
+            ).filter(message__contains="Rs. 30.00").count(),
+            1,
+        )
+
+        retry_response = submit("30.00", request_id)
+        self.assertEqual(retry_response.status_code, 200, retry_response.data)
+        self.assertTrue(retry_response.data["already_recorded"])
+        self.assertEqual(retry_response.data["commission_outstanding"], Decimal("70.00"))
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.vendor_user,
+                message__startswith="Internal commission adjustment recorded:",
+            ).count(),
+            1,
+        )
+
+        final_response = submit("70.00", str(uuid4()))
+        self.assertEqual(final_response.status_code, 201, final_response.data)
+        self.assertEqual(final_response.data["commission_outstanding"], Decimal("0.00"))
+        self.assertEqual(final_response.data["commission_received"], Decimal("100.00"))
+        self.assertEqual(
+            Notification.objects.filter(
+                user=admin_user,
+                message__startswith="Internal commission adjustment:",
+            ).count(),
+            2,
+        )
+        from glownext.admin_analytics import get_jazzmin_dashboard_context
+
+        analytics = get_jazzmin_dashboard_context(admin_user)["analytics"]
+        self.assertEqual(analytics["total_commission_received"], Decimal("100.00"))
+        self.assertEqual(analytics["total_commission_outstanding"], Decimal("0.00"))
+
+    def test_internal_commission_adjustment_rejects_invalid_or_excessive_amounts(self):
+        Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-25",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="COD",
+            payment_status="Paid",
+            total=Decimal("100.00"),
+        )
+        for amount in ("0", "-1.00", "11.00", "1.001"):
+            with self.subTest(amount=amount):
+                request = APIRequestFactory().post(
+                    "/api/vendor/commission-payments/",
+                    {"amount": amount, "request_id": str(uuid4())},
+                    format="json",
+                )
+                force_authenticate(request, user=self.vendor_user)
+                response = VendorCommissionPaymentAPI.as_view()(request)
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(
+            Notification.objects.filter(
+                user=self.vendor_user,
+                message__startswith="Internal commission adjustment recorded:",
+            ).exists()
+        )
+
+    def test_khalti_net_is_payout_only_and_failed_payment_is_excluded(self):
+        paid = Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-25",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="Khalti",
+            payment_status="Paid",
+            total=Decimal("1000.00"),
+        )
+        failed = Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-26",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="Khalti",
+            payment_status="Failed",
+            total=Decimal("500.00"),
+        )
+        Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-29",
+            scheduled_time="12:00",
+            booking_status="Confirmed",
+            payment_method="Khalti",
+            payment_status="Paid",
+            total=Decimal("250.00"),
+        )
+        Payout.objects.create(
+            vendor=self.vendor,
+            amount=Decimal("100.00"),
+            status="Pending",
+        )
+        Payout.objects.create(
+            vendor=self.vendor,
+            amount=Decimal("50.00"),
+            status="Paid",
+        )
+        Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-27",
+            scheduled_time="12:00",
+            booking_status="Cancelled",
+            payment_method="COD",
+            payment_status="Paid",
+            total=Decimal("200.00"),
+        )
+        Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-28",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="Khalti",
+            payment_status="Refunded",
+            total=Decimal("300.00"),
+        )
+
+        request = APIRequestFactory().get("/api/vendor/earnings/")
+        force_authenticate(request, user=self.vendor_user)
+        earnings = VendorEarningsAPI.as_view()(request).data
+
+        self.assertEqual(paid.vendor_amount, Decimal("900.00"))
+        self.assertEqual(failed.vendor_amount, Decimal("450.00"))
+        self.assertEqual(earnings["eligible_payout_amount"], Decimal("750.00"))
+        self.assertEqual(earnings["commission_payable"], Decimal("0.00"))
+        self.assertEqual(earnings["total_earned"], Decimal("1000.00"))
+        self.assertEqual(earnings["net_earnings"], Decimal("900.00"))
+        self.assertEqual(earnings["available_earnings"], Decimal("900.00"))
+        self.assertEqual(earnings["total_khalti_payments"], Decimal("1250.00"))
+        self.assertEqual(earnings["total_paid_out"], Decimal("50.00"))
+
+    @override_settings(KHALTI_SECRET_KEY="test-secret")
+    def test_verified_khalti_callback_is_idempotent(self):
+        booking = Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-25",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="Khalti",
+            payment_status="Processing",
+            khalti_pidx="test-pidx",
+            total=Decimal("1000.00"),
+        )
+        provider_result = {
+            "pidx": "test-pidx",
+            "status": "Completed",
+            "total_amount": 100000,
+            "purchase_order_id": f"booking-{booking.id}",
+            "transaction_id": "txn-test-123",
+        }
+        provider_response = MagicMock()
+        provider_response.__enter__.return_value = provider_response
+        provider_response.read.return_value = json.dumps(provider_result).encode("utf-8")
+        request = APIRequestFactory().get(
+            "/api/payments/khalti/callback/",
+            {"pidx": "test-pidx", "purchase_order_id": f"booking-{booking.id}"},
+        )
+
+        with patch("api.views.urllib_request.urlopen", return_value=provider_response):
+            first_response = KhaltiCallbackAPI.as_view()(request)
+        self.assertEqual(first_response.status_code, 302)
+        booking.refresh_from_db()
+        self.assertEqual(booking.payment_status, "Paid")
+        self.assertEqual(booking.khalti_txn_id, "txn-test-123")
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.customer,
+                booking=booking,
+                message__contains="payment of Rs.",
+            ).count(),
+            1,
+        )
+
+        with patch("api.views.urllib_request.urlopen", return_value=provider_response):
+            second_response = KhaltiCallbackAPI.as_view()(request)
+        self.assertEqual(second_response.status_code, 302)
+        self.assertEqual(
+            Notification.objects.filter(
+                user=self.customer,
+                booking=booking,
+                message__contains="payment of Rs.",
+            ).count(),
+            1,
+        )
+
+    def test_duplicate_payout_request_is_blocked_and_rejected_request_releases_reserve(self):
+        Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-25",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="Khalti",
+            payment_status="Paid",
+            total=Decimal("1000.00"),
+        )
+        first_request = APIRequestFactory().post(
+            "/api/vendor/payouts/",
+            {"amount": "300.00"},
+            format="json",
+        )
+        force_authenticate(first_request, user=self.vendor_user)
+        first_response = VendorPayoutsAPI.as_view()(first_request)
+        self.assertEqual(first_response.status_code, 201, first_response.data)
+
+        duplicate_request = APIRequestFactory().post(
+            "/api/vendor/payouts/",
+            {"amount": "100.00"},
+            format="json",
+        )
+        force_authenticate(duplicate_request, user=self.vendor_user)
+        duplicate_response = VendorPayoutsAPI.as_view()(duplicate_request)
+        self.assertEqual(duplicate_response.status_code, 400)
+
+        payout = Payout.objects.get(vendor=self.vendor)
+        payout.status = "Rejected"
+        payout.save(update_fields=["status"])
+
+        earnings_request = APIRequestFactory().get("/api/vendor/earnings/")
+        force_authenticate(earnings_request, user=self.vendor_user)
+        earnings = VendorEarningsAPI.as_view()(earnings_request).data
+        self.assertEqual(earnings["eligible_payout_amount"], Decimal("900.00"))
+
     def test_existing_vendor_user_is_read_only_in_admin(self):
         vendor_admin = VendorAdmin(vendor, AdminSite())
         request = RequestFactory().get("/admin/vendor/vendor/")
@@ -122,6 +446,8 @@ class ApplicationAuditRegressionTests(TestCase):
             service=self.service,
             scheduled_date="2030-12-25",
             scheduled_time="12:00",
+            booking_status="Completed",
+            payment_method="COD",
             payment_status="Paid",
             total=Decimal("125.00"),
             commission_amount=Decimal("12.50"),
@@ -276,6 +602,51 @@ class ApplicationAuditRegressionTests(TestCase):
         self.assertNotIn("9800000002", serialized)
         self.assertNotIn("notifications", serialized)
 
+    def test_public_service_includes_full_vendor_business_address(self):
+        vendor_profile = self.vendor_user.profile
+        vendor_profile.address = "12 Sample Road, Kathmandu"
+        vendor_profile.save(update_fields=["address"])
+
+        response = self.client.get("/api/services/test-service/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["vendor"]["address"], "12 Sample Road, Kathmandu")
+        self.assertNotIn("phone", response.data["vendor"])
+
+    def test_public_vendor_detail_includes_salon_address_and_phone(self):
+        vendor_profile = self.vendor_user.profile
+        vendor_profile.address = "12 Sample Road, Kathmandu"
+        vendor_profile.mobile = "9800000002"
+        vendor_profile.save(update_fields=["address", "mobile"])
+
+        response = self.client.get("/api/vendors/test-studio/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["address"], "12 Sample Road, Kathmandu")
+        self.assertEqual(response.data["phone"], "9800000002")
+
+    def test_vendor_service_price_is_required_for_create(self):
+        self.authenticate(self.vendor_user)
+        payload = {
+            "title": "Unpriced Service",
+            "description": "A service missing its price.",
+            "duration_minutes": 60,
+            "service_type": "Store",
+            "status": "Draft",
+        }
+
+        for service_data in (payload, {**payload, "price": ""}):
+            with self.subTest(price=service_data.get("price", "<missing>")):
+                response = self.client.post(
+                    "/api/vendor/services/",
+                    service_data,
+                    format="multipart",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.data["price"], ["Price is required."])
+
+        self.assertFalse(Service.objects.filter(title="Unpriced Service").exists())
+
     def test_categories_endpoint_returns_service_fallback(self):
         response = self.client.get("/api/categories/")
         self.assertEqual(response.status_code, 200)
@@ -328,16 +699,244 @@ class ApplicationAuditRegressionTests(TestCase):
             {item["title"] for item in categories_response.data},
         )
 
-    def test_category_rejects_non_image_upload(self):
+    def test_first_vendor_category_photo_is_preserved_from_other_vendors(self):
         self.authenticate(self.vendor_user)
-        image = SimpleUploadedFile("category.png", b"not an image", content_type="image/png")
-        response = self.client.post(
-            "/api/categories/",
-            {"title": "Invalid Image Category", "image": image},
-            format="multipart",
+        second_vendor_user = user.objects.create_user(
+            email="second-vendor@example.test",
+            username="second-vendor",
+            password="Strong-Password-123!",
         )
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(Category.objects.filter(title="Invalid Image Category").exists())
+        profile.objects.create(
+            user=second_vendor_user,
+            full_name="Second Vendor",
+            mobile="9800000013",
+            user_type="Vendor",
+        )
+        vendor.objects.create(
+            user=second_vendor_user,
+            store_name="Second Studio",
+            verification_status="Verified",
+        )
+
+        def category_photo(name, color):
+            image_data = BytesIO()
+            Image.new("RGB", (16, 16), color=color).save(image_data, format="JPEG")
+            return SimpleUploadedFile(name, image_data.getvalue(), content_type="image/jpeg")
+
+        with TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            first_photo = category_photo("first.jpg", "red")
+            first_photo_content = first_photo.read()
+            first_photo.seek(0)
+            first_response = self.client.post(
+                "/api/categories/",
+                {
+                    "title": "First Vendor Category",
+                    "image": first_photo,
+                },
+                format="multipart",
+            )
+            category = Category.objects.get(title="First Vendor Category")
+            original_image_name = category.image.name
+            original_backup_name = category.original_image.name
+            self.assertEqual(first_response.status_code, 201, first_response.data)
+            self.assertNotEqual(original_image_name, original_backup_name)
+            with category.original_image.open("rb") as original_file:
+                self.assertEqual(original_file.read(), first_photo_content)
+
+            self.authenticate(second_vendor_user)
+            service_response = self.client.post(
+                "/api/vendor/services/",
+                {
+                    "title": "Second Vendor Service",
+                    "price": "100.00",
+                    "duration_minutes": "60",
+                    "service_type": "Store",
+                    "category_id": "First Vendor Category",
+                    "status": "Draft",
+                    "thumbnail": category_photo("second-vendor.jpg", "blue"),
+                },
+                format="multipart",
+            )
+            duplicate_response = self.client.post(
+                "/api/categories/",
+                {
+                    "title": " first vendor category ",
+                    "image": category_photo("replacement.jpg", "blue"),
+                },
+                format="multipart",
+            )
+            put_response = self.client.put(
+                "/api/categories/",
+                {"title": "First Vendor Category", "image": "replacement"},
+                format="multipart",
+            )
+            patch_response = self.client.patch(
+                "/api/categories/",
+                {"title": "First Vendor Category", "image": "replacement"},
+                format="multipart",
+            )
+            delete_response = self.client.delete("/api/categories/")
+
+            restore_url = f"/api/admin/categories/{category.pk}/restore-image/"
+            image_admin_url = f"/api/admin/categories/{category.pk}/image/"
+            vendor_restore_response = self.client.post(restore_url, {}, format="json")
+            vendor_update_response = self.client.put(
+                image_admin_url,
+                {"image": category_photo("vendor-replacement.jpg", "green")},
+                format="multipart",
+            )
+            staff_without_category_permission = user.objects.create_user(
+                email="limited-staff@example.test",
+                username="limited-staff",
+                password="Strong-Password-123!",
+                is_staff=True,
+            )
+            self.client.force_authenticate(user=staff_without_category_permission)
+            limited_staff_response = self.client.post(restore_url, {}, format="json")
+
+            self.client.force_authenticate(user=None)
+            anonymous_restore_response = self.client.post(restore_url, {}, format="json")
+            self.assertEqual(service_response.status_code, 201, service_response.data)
+            self.assertEqual(duplicate_response.status_code, 400)
+            self.assertEqual(put_response.status_code, 405)
+            self.assertEqual(patch_response.status_code, 405)
+            self.assertEqual(delete_response.status_code, 405)
+            self.assertEqual(vendor_restore_response.status_code, 403)
+            self.assertEqual(vendor_update_response.status_code, 403)
+            self.assertEqual(limited_staff_response.status_code, 403)
+            self.assertEqual(anonymous_restore_response.status_code, 403)
+
+            category.refresh_from_db()
+            self.assertEqual(category.image.name, original_image_name)
+            self.assertEqual(category.original_image.name, original_backup_name)
+
+            admin_user = user.objects.create_user(
+                email="category-admin@example.test",
+                username="category-admin",
+                password="Strong-Password-123!",
+                is_staff=True,
+                is_superuser=True,
+            )
+            self.client.force_authenticate(user=admin_user)
+            invalid_admin_update_response = self.client.put(
+                image_admin_url,
+                {
+                    "image": SimpleUploadedFile(
+                        "invalid.jpg",
+                        b"not an image",
+                        content_type="image/jpeg",
+                    ),
+                },
+                format="multipart",
+            )
+            category.refresh_from_db()
+            self.assertEqual(invalid_admin_update_response.status_code, 400)
+            self.assertEqual(category.image.name, original_image_name)
+
+            admin_update_response = self.client.put(
+                image_admin_url,
+                {"image": category_photo("admin-replacement.jpg", "green")},
+                format="multipart",
+            )
+            category.refresh_from_db()
+            self.assertEqual(admin_update_response.status_code, 200, admin_update_response.data)
+            self.assertNotEqual(category.image.name, original_image_name)
+            self.assertEqual(category.original_image.name, original_backup_name)
+
+            admin_restore_response = self.client.post(restore_url, {}, format="json")
+            category.refresh_from_db()
+            self.assertEqual(admin_restore_response.status_code, 200, admin_restore_response.data)
+            self.assertEqual(category.image.name, original_backup_name)
+            with category.image.open("rb") as restored_file:
+                self.assertEqual(restored_file.read(), first_photo_content)
+            categories_response = self.client.get("/api/categories/")
+            category_response = next(
+                item for item in categories_response.data
+                if item["title"] == "First Vendor Category"
+            )
+            self.assertEqual(category_response["image"], category.image.url)
+            self.assertTrue(admin.site.is_registered(Category))
+
+    def test_category_image_does_not_fall_back_to_service_photos(self):
+        with TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            self.service.thumbnail = SimpleUploadedFile(
+                "service-only.jpg",
+                b"service image",
+                content_type="image/jpeg",
+            )
+            self.service.save(update_fields=["thumbnail"])
+            managed_category = Category.objects.create(
+                title="Admin Managed Category",
+                image=SimpleUploadedFile(
+                    "admin-category.jpg",
+                    b"admin category image",
+                    content_type="image/jpeg",
+                ),
+            )
+
+            response = self.client.get("/api/categories/")
+
+            self.assertEqual(response.status_code, 200)
+            categories = {item["title"]: item for item in response.data}
+            self.assertIsNone(categories["Test Category"]["image"])
+            self.assertEqual(
+                categories["Admin Managed Category"]["image"],
+                managed_category.image.url,
+            )
+
+    def test_legacy_category_without_recorded_original_is_not_restored_from_guess(self):
+        with TemporaryDirectory() as media_root, override_settings(MEDIA_ROOT=media_root):
+            category = Category.objects.create(
+                title="Legacy Category",
+                image=SimpleUploadedFile(
+                    "legacy-current.jpg",
+                    b"legacy current image",
+                    content_type="image/jpeg",
+                ),
+            )
+            original_current_image = category.image.name
+            Category.objects.filter(pk=category.pk).update(original_image="")
+            self.client.force_authenticate(user=user.objects.create_user(
+                email="legacy-admin@example.test",
+                username="legacy-admin",
+                password="Strong-Password-123!",
+                is_staff=True,
+                is_superuser=True,
+            ))
+
+            response = self.client.post(
+                f"/api/admin/categories/{category.pk}/restore-image/",
+                {},
+                format="json",
+            )
+
+            category.refresh_from_db()
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(category.image.name, original_current_image)
+            self.assertFalse(category.original_image)
+
+    @override_settings(STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    })
+    def test_category_admin_registers_review_and_restore_controls(self):
+        Category.objects.create(title="Legacy Admin Category")
+        admin_user = user.objects.create_user(
+            email="category-review-admin@example.test",
+            username="category-review-admin",
+            password="Strong-Password-123!",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_login(admin_user)
+
+        response = self.client.get("/admin/store/category/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Original unknown - review required")
+        self.assertContains(response, "Restore selected categories to their original images")
 
     def test_vendor_cannot_create_duplicate_category(self):
         self.authenticate(self.vendor_user)
@@ -362,6 +961,25 @@ class ApplicationAuditRegressionTests(TestCase):
         self.assertEqual(duplicate_slug_response.status_code, 400)
         self.assertIn("title", duplicate_response.data)
         self.assertEqual(Category.objects.filter(slug="hair-care").count(), 1)
+
+    def test_vendor_category_rejects_invalid_original_image(self):
+        self.authenticate(self.vendor_user)
+        response = self.client.post(
+            "/api/categories/",
+            {
+                "title": "Invalid Image Category",
+                "image": SimpleUploadedFile(
+                    "invalid.jpg",
+                    b"not an image",
+                    content_type="image/jpeg",
+                ),
+            },
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("image", response.data)
+        self.assertFalse(Category.objects.filter(title="Invalid Image Category").exists())
 
     def test_vendor_category_name_allows_only_letters_and_spaces(self):
         self.authenticate(self.vendor_user)

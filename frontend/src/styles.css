@@ -50,6 +50,13 @@
 /* Global design tokens. */
 :root {
   --radius: 0.5rem;
+  --radius-card: 1rem;
+  --space-1: 0.5rem;
+  --space-2: 0.75rem;
+  --space-3: 1rem;
+  --space-4: 1.25rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
 
   --font-display-family: "Manrope", ui-sans-serif, sans-serif;
   --font-body-family: "Manrope", ui-sans-serif, sans-serif;
@@ -60,6 +67,10 @@
   --blush: oklch(0.94 0.01 250);
   --rose: oklch(67.574% 0.18837 348.041 / 0.911);
   --gold: oklch(0.72 0.11 80);
+  --shadow-card: 0 1px 3px rgb(15 23 42 / 0.06);
+  --shadow-metric: 0 6px 20px rgb(34 40 52 / 0.045);
+  --shadow-metric-hover: 0 12px 26px rgb(34 40 52 / 0.08);
+  --shadow-panel: 0 8px 26px rgb(34 40 52 / 0.055);
 
   --background: var(--cream);
   --foreground: var(--ink);
@@ -134,7 +145,7 @@
     background-color: var(--color-card);
     border: 1px solid var(--color-border);
     border-radius: var(--radius);
-    box-shadow: 0 1px 3px rgb(15 23 42 / 0.06);
+    box-shadow: var(--shadow-card);
   }
 
   .gn-btn {
@@ -248,12 +259,6 @@
   .gn-chip:hover {
     color: var(--color-foreground);
   }
-  .gn-chip[data-active="true"] {
-    background-color: var(--color-ink);
-    border-color: var(--color-ink);
-    color: var(--color-cream);
-  }
-
   .gn-badge {
     display: inline-flex;
     align-items: center;
@@ -269,21 +274,6 @@
   .gn-section {
     padding-block: 3.5rem;
   }
-}
-
-@keyframes gn-fadeup {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@utility animate-fadeup {
-  animation: gn-fadeup 0.6s ease both;
 }
 
 /* Notification layout and entrance animation. */
