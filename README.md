@@ -47,8 +47,11 @@ KHALTI_SECRET_KEY=your_khalti_secret_key
 KHALTI_PUBLIC_KEY=your_khalti_public_key
 KHALTI_BASE_URL=https://dev.khalti.com/api/v2/
 WEBSITE_URL=http://localhost:8000
+FRONTEND_URL=http://localhost:5173
 KHALTI_RETURN_URL=http://localhost:8000/api/payments/khalti/callback/
 ```
+
+With `DEBUG=True`, Django admin logout redirects to the React homepage at `FRONTEND_URL` with an admin-logout marker. In production, it defaults to `/?admin_logout=1` on the current domain, which is routed to React by the Vercel configuration. The marker clears the frontend's saved admin token so the app does not immediately redirect back to Django admin. If the production frontend is hosted on another domain, set `LOGOUT_REDIRECT_URL` to that homepage with `?admin_logout=1`.
 
 Create the MySQL database before migrating:
 

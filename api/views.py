@@ -694,7 +694,7 @@ class VendorBookingsAPI(APIView):
         if error is not None:
             return error
         bookings = visible_bookings(Booking.objects.filter(service__vendor=vendor)).select_related(
-            "customer", "service"
+            "customer", "customer__profile", "service"
         ).prefetch_related("service__images").order_by("-date", "-scheduled_date", "-scheduled_time")
         booking_status = request.query_params.get("booking_status")
         if booking_status and booking_status != "All":
@@ -1008,6 +1008,7 @@ class VendorProfileAPI(APIView):
 
     def patch(self, request):
         vendor = current_vendor(request)
+        was_verified = vendor.verification_status == "Verified"
         resubmitting = vendor.verification_status == "Rejected"
         store_name = (request.data.get("store_name") or vendor.store_name or "").strip()
         image = request.FILES.get("image")
@@ -1061,7 +1062,7 @@ class VendorProfileAPI(APIView):
                     {"operating_days": ["Select at least one open day."]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-        if vendor.verification_status == "Verified":
+        if was_verified:
             has_changes = image is not None or document is not None
             for field in ("store_name", "description", "email", "country", "city"):
                 if field not in request.data:
@@ -1107,6 +1108,8 @@ class VendorProfileAPI(APIView):
             profile, _ = ProfileModel.objects.get_or_create(user=request.user)
             profile.address = request.data["address"]
             profile.save(update_fields=["address"])
+        if not was_verified and document:
+            notify_admins_vendor_profile_requires_verification(vendor)
         return Response(VendorSerializer(vendor).data)
 
 
@@ -1334,6 +1337,23 @@ def create_user_notification(user, message, notification_type="General", booking
         notification_type=notification_type,
         booking=booking,
     )
+
+
+def notify_admins_vendor_profile_requires_verification(vendor):
+    message_prefix = f"Vendor verification required for vendor ID {vendor.pk}:"
+    message = (
+        f"{message_prefix} {vendor.store_name or 'This vendor'} submitted verification documents."
+    )
+    admins = UserModel.objects.filter(is_staff=True)
+    for admin_user in admins:
+        already_notified = Notification.objects.filter(
+            user=admin_user,
+            notification_type="General",
+            read=False,
+            message__startswith=message_prefix,
+        ).exists()
+        if not already_notified:
+            create_user_notification(admin_user, message)
 
 
 def create_booking_notification(user, booking, message, *, notification_type="Booking", vendor_type=None):

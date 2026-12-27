@@ -186,6 +186,121 @@ h3,
   vertical-align: middle;
 }
 
+.change-list #changelist .results {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.change-list #result_list {
+  border-collapse: collapse;
+  min-width: 100%;
+  table-layout: auto;
+  width: max-content;
+}
+
+.change-list #result_list th,
+.change-list #result_list td {
+  border-bottom: 1px solid var(--gn-border);
+  box-sizing: border-box;
+  line-height: 1.4;
+  padding: 0.7rem 0.8rem;
+  text-align: left;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.change-list #result_list thead th {
+  background: var(--gn-blush);
+  border-bottom: 2px solid var(--gn-border);
+  color: var(--gn-ink-soft);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.change-list #result_list thead th .text {
+  display: inline-flex;
+  white-space: nowrap;
+}
+
+.change-list #result_list thead th .text a {
+  align-items: center;
+  display: inline-flex;
+  white-space: nowrap;
+}
+
+.change-list #result_list thead th .sortoptions {
+  align-items: center;
+  display: inline-flex;
+  float: none;
+  gap: 0.25rem;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+}
+
+.change-list #result_list tbody td {
+  color: var(--gn-ink);
+}
+
+.change-list #result_list tbody tr:hover td {
+  background: var(--gn-blush);
+}
+
+.change-list #result_list th.action-checkbox-column,
+.change-list #result_list td.action-checkbox {
+  min-width: 3rem;
+  text-align: center;
+  width: 3rem;
+}
+
+.change-list #result_list th.column-amount,
+.change-list #result_list th.column-price,
+.change-list #result_list th.column-rating,
+.change-list #result_list td.field-amount,
+.change-list #result_list td.field-price,
+.change-list #result_list td.field-rating {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.change-list #result_list th.column-status,
+.change-list #result_list th.column-booking_status,
+.change-list #result_list th.column-payment_status,
+.change-list #result_list th.column-verification_status,
+.change-list #result_list td.field-status,
+.change-list #result_list td.field-booking_status,
+.change-list #result_list td.field-payment_status,
+.change-list #result_list td.field-verification_status {
+  text-align: center;
+}
+
+.change-list #result_list th.column-date,
+.change-list #result_list th.column-updated,
+.change-list #result_list th.column-date_joined,
+.change-list #result_list th.column-requested_at,
+.change-list #result_list th.column-processed_at,
+.change-list #result_list th.column-resolved_at,
+.change-list #result_list th.column-scheduled_date,
+.change-list #result_list th.column-scheduled_time,
+.change-list #result_list td.field-date,
+.change-list #result_list td.field-updated,
+.change-list #result_list td.field-date_joined,
+.change-list #result_list td.field-requested_at,
+.change-list #result_list td.field-processed_at,
+.change-list #result_list td.field-resolved_at,
+.change-list #result_list td.field-scheduled_date,
+.change-list #result_list td.field-scheduled_time,
+.change-list #result_list td.field-email,
+.change-list #result_list td.field-mobile,
+.change-list #result_list td.field-bid,
+.change-list #result_list td.field-did,
+.change-list #result_list td.field-pid,
+.change-list #result_list td.field-vendor_id {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .form-control,
 .form-select,
 select,
@@ -311,6 +426,11 @@ input:focus {
 @media (max-width: 767.98px) {
   .app-content {
     padding-inline: 0.5rem;
+  }
+
+  .change-list #result_list th,
+  .change-list #result_list td {
+    padding: 0.6rem 0.65rem;
   }
 
   .card-body {

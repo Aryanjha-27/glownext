@@ -37,7 +37,7 @@ function AuthProvider({ children }) {
 
   const currentUserId = user?.id;
   useEffect(() => {
-    if (!currentUserId) return undefined;
+    if (!currentUserId || user?.is_staff || user?.is_superuser) return undefined;
 
     let active = true;
     const refreshNotifications = async () => {
@@ -62,7 +62,7 @@ function AuthProvider({ children }) {
       window.clearInterval(intervalId);
       window.removeEventListener("focus", refreshNotifications);
     };
-  }, [currentUserId]);
+  }, [currentUserId, user?.is_staff, user?.is_superuser]);
 
   const value = useMemo(
     () => ({
@@ -87,8 +87,8 @@ function AuthProvider({ children }) {
         }
         return data;
       },
-      logout: async () => {
-        await authApi.logout();
+      logout: async ({ server = true } = {}) => {
+        await authApi.logout({ server });
         setUser(null);
       },
       refresh: loadUser,

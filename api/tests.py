@@ -5,9 +5,12 @@ from decimal import Decimal
 from urllib.error import URLError
 from unittest.mock import MagicMock, patch
 
+from django.contrib import admin
 from django.contrib.admin.sites import AdminSite
+from django.conf import settings as django_settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import RequestFactory, TestCase, override_settings
+from django.urls import reverse
 from PIL import Image
 from rest_framework.exceptions import ValidationError as APIValidationError
 from rest_framework.test import APIClient
@@ -106,8 +109,81 @@ class ApplicationAuditRegressionTests(TestCase):
         self.assertLessEqual(len(visible_name), 36)
         self.assertIn(f'title="{long_name.split("/")[-1]}"', rendered)
 
+    def test_admin_dashboard_shows_notifications_and_paid_platform_commission(self):
+        admin_user = user.objects.create_user(
+            email="dashboard-admin@example.test",
+            username="dashboard-admin",
+            password="Strong-Password-123!",
+            is_staff=True,
+            is_superuser=True,
+        )
+        Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-25",
+            scheduled_time="12:00",
+            payment_status="Paid",
+            total=Decimal("125.00"),
+            commission_amount=Decimal("12.50"),
+            vendor_amount=Decimal("87.50"),
+        )
+        Notification.objects.create(
+            user=admin_user,
+            message="New payout request requires review.",
+            notification_type="General",
+        )
+        self.client.force_login(admin_user)
+
+        with override_settings(
+            STORAGES={
+                **django_settings.STORAGES,
+                "staticfiles": {
+                    "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+                },
+            }
+        ):
+            response = self.client.get("/admin/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "GlowNext Commission Earned")
+        self.assertContains(response, "Rs. 12.50")
+        self.assertContains(response, "New payout request requires review.")
+
+    def test_all_registered_admin_changelists_render_with_shared_css(self):
+        admin_user = user.objects.create_user(
+            email="changelist-admin@example.test",
+            username="changelist-admin",
+            password="Strong-Password-123!",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.client.force_login(admin_user)
+
+        with override_settings(
+            STORAGES={
+                **django_settings.STORAGES,
+                "staticfiles": {
+                    "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+                },
+            }
+        ):
+            for model in admin.site._registry:
+                changelist_url = reverse(
+                    f"admin:{model._meta.app_label}_{model._meta.model_name}_changelist"
+                )
+                with self.subTest(model=model._meta.label):
+                    response = self.client.get(changelist_url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertContains(response, "css/admin.css")
+
     def test_verified_vendor_cannot_submit_an_unchanged_profile(self):
         self.authenticate(self.vendor_user)
+        admin_user = user.objects.create_user(
+            email="profile-admin@example.test",
+            username="profile-admin",
+            password="Strong-Password-123!",
+            is_staff=True,
+        )
         response = self.client.patch(
             "/api/vendor/profile/",
             {
@@ -135,6 +211,62 @@ class ApplicationAuditRegressionTests(TestCase):
             format="multipart",
         )
         self.assertEqual(changed_response.status_code, 200)
+        self.vendor.refresh_from_db()
+        self.assertEqual(self.vendor.verification_status, "Verified")
+        self.assertEqual(Notification.objects.filter(user=admin_user).count(), 0)
+
+    def test_pending_vendor_document_submission_notifies_admin_without_duplicates(self):
+        self.vendor.verification_status = "Pending"
+        self.vendor.document.name = "images/registration.pdf"
+        self.vendor.save(update_fields=["verification_status", "document"])
+        admin_user = user.objects.create_user(
+            email="pending-admin@example.test",
+            username="pending-admin",
+            password="Strong-Password-123!",
+            is_staff=True,
+        )
+        self.authenticate(self.vendor_user)
+
+        first_response = self.client.patch(
+            "/api/vendor/profile/",
+            {"description": "First profile update"},
+            format="multipart",
+        )
+        self.assertEqual(first_response.status_code, 200)
+        self.assertFalse(Notification.objects.filter(user=admin_user).exists())
+
+        with TemporaryDirectory() as media_root:
+            with override_settings(MEDIA_ROOT=media_root):
+                document_response = self.client.patch(
+                    "/api/vendor/profile/",
+                    {
+                        "document": SimpleUploadedFile(
+                            "registration.pdf",
+                            b"%PDF-1.4\n% verification document",
+                            content_type="application/pdf",
+                        )
+                    },
+                    format="multipart",
+                )
+                repeated_document_response = self.client.patch(
+                    "/api/vendor/profile/",
+                    {
+                        "document": SimpleUploadedFile(
+                            "updated-registration.pdf",
+                            b"%PDF-1.4\n% updated verification document",
+                            content_type="application/pdf",
+                        )
+                    },
+                    format="multipart",
+                )
+
+        self.assertEqual(document_response.status_code, 200)
+        self.assertEqual(repeated_document_response.status_code, 200)
+        self.vendor.refresh_from_db()
+        self.assertEqual(self.vendor.verification_status, "Pending")
+        notifications = Notification.objects.filter(user=admin_user, read=False)
+        self.assertEqual(notifications.count(), 1)
+        self.assertIn(str(self.vendor.pk), notifications.get().message)
 
     def test_public_service_excludes_private_vendor_data(self):
         response = self.client.get("/api/services/test-service/")
@@ -278,6 +410,12 @@ class ApplicationAuditRegressionTests(TestCase):
         self.assertEqual(self.vendor.store_name, "Test Studio")
 
     def test_vendor_profile_accepts_pdf_document(self):
+        admin_user = user.objects.create_user(
+            email="document-admin@example.test",
+            username="document-admin",
+            password="Strong-Password-123!",
+            is_staff=True,
+        )
         self.authenticate(self.vendor_user)
         document = SimpleUploadedFile(
             "certificate.pdf",
@@ -294,6 +432,8 @@ class ApplicationAuditRegressionTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.vendor.refresh_from_db()
         self.assertEqual(self.vendor.document.name, "images/certificate.pdf")
+        self.assertEqual(self.vendor.verification_status, "Verified")
+        self.assertEqual(Notification.objects.filter(user=admin_user).count(), 0)
 
     def test_vendor_opening_hours_are_visible_on_public_profile(self):
         self.authenticate(self.vendor_user)
@@ -481,6 +621,55 @@ class ApplicationAuditRegressionTests(TestCase):
             ).exists()
         )
 
+    def test_payout_and_dispute_requests_notify_admin(self):
+        admin_user = user.objects.create_user(
+            email="alerts-admin@example.test",
+            username="alerts-admin",
+            password="Strong-Password-123!",
+            is_staff=True,
+        )
+        booking = Booking.objects.create(
+            customer=self.customer,
+            service=self.service,
+            scheduled_date="2030-12-25",
+            scheduled_time="12:00",
+            booking_status="Completed",
+            payment_status="Paid",
+            total=Decimal("100.00"),
+        )
+
+        self.authenticate(self.vendor_user)
+        payout_response = self.client.post(
+            "/api/vendor/payouts/",
+            {"amount": "25.00"},
+            format="json",
+        )
+        self.assertEqual(payout_response.status_code, 201, payout_response.data)
+        self.assertTrue(
+            Notification.objects.filter(
+                user=admin_user,
+                message__startswith="New payout request",
+            ).exists()
+        )
+
+        self.authenticate(self.customer)
+        dispute_response = self.client.post(
+            "/api/disputes/",
+            {
+                "booking": booking.bid,
+                "reason": "Safety issue",
+                "description": "Please review this completed service.",
+            },
+            format="json",
+        )
+        self.assertEqual(dispute_response.status_code, 201, dispute_response.data)
+        self.assertTrue(
+            Notification.objects.filter(
+                user=admin_user,
+                message__startswith="New dispute raised",
+            ).exists()
+        )
+
     def test_cancelled_booking_rejects_dispute(self):
         self.authenticate(self.customer)
         booking = Booking.objects.create(
@@ -599,6 +788,8 @@ class ApplicationAuditRegressionTests(TestCase):
 
     def test_vendor_booking_list_hides_unpaid_khalti_and_allows_paid_decline(self):
         self.authenticate(self.vendor_user)
+        self.customer.profile.address = "42 Sample Street"
+        self.customer.profile.save(update_fields=["address"])
         unpaid_khalti = Booking.objects.create(
             customer=self.customer,
             service=self.service,
@@ -613,6 +804,8 @@ class ApplicationAuditRegressionTests(TestCase):
             service=self.service,
             scheduled_date="2030-12-25",
             scheduled_time="13:00",
+            address="Customer requested address",
+            note="Please call on arrival",
             payment_method="COD",
             payment_status="Processing",
             total=Decimal("100.00"),
@@ -633,6 +826,24 @@ class ApplicationAuditRegressionTests(TestCase):
         self.assertNotIn(unpaid_khalti.bid, visible_bids)
         self.assertIn(cash_booking.bid, visible_bids)
         self.assertIn(paid_khalti.bid, visible_bids)
+        cash_booking_data = next(
+            item for item in response.data if item["bid"] == cash_booking.bid
+        )
+        self.assertEqual(cash_booking_data["customer"]["email"], self.customer.email)
+        self.assertEqual(
+            cash_booking_data["customer"]["profile"]["full_name"],
+            "Test Customer",
+        )
+        self.assertEqual(
+            cash_booking_data["customer"]["profile"]["mobile"],
+            "9800000001",
+        )
+        self.assertEqual(
+            cash_booking_data["customer"]["profile"]["address"],
+            "42 Sample Street",
+        )
+        self.assertEqual(cash_booking_data["address"], "Customer requested address")
+        self.assertEqual(cash_booking_data["note"], "Please call on arrival")
 
         decline_response = self.client.post(
             f"/api/vendor/bookings/{paid_khalti.bid}/decline/",

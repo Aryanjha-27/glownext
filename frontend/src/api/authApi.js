@@ -1,10 +1,9 @@
 import { API_SERVER_URL, apiClient, backendMissing, isMissingEndpointError, setTokens } from "./apiClient";
 async function login(payload) {
   try {
-    const backendUrl = API_SERVER_URL || "http://127.0.0.1:8000";
     const data = await apiClient.post("/auth/login/", payload, {
       auth: false,
-      baseUrl: `${backendUrl}/api`,
+      baseUrl: `${API_SERVER_URL}/api`,
       credentials: "include",
     });
     const accessToken = data.access ?? data.access_token ?? data.token ?? null;
@@ -39,8 +38,9 @@ async function getCurrentUser() {
 async function getNotifications() {
   return await apiClient.get("/notifications/");
 }
-async function logout() {
+async function logout({ server = true } = {}) {
   try {
+    if (!server) return;
     let refresh = null;
     if (typeof window !== "undefined") {
       refresh = window.localStorage.getItem("glownext.refresh_token");

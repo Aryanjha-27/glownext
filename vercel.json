@@ -1,0 +1,52 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "app": {
+      "root": ".",
+      "framework": "django",
+      "buildCommand": "bash glownext/build.sh"
+    },
+    "frontend": {
+      "root": "frontend",
+      "framework": "vite"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api(.*)",
+      "destination": {
+        "service": "app"
+      }
+    },
+    {
+      "source": "/admin(.*)",
+      "destination": {
+        "service": "app"
+      }
+    },
+    {
+      "source": "/ckeditor5(.*)",
+      "destination": {
+        "service": "app"
+      }
+    },
+    {
+      "source": "/media(.*)",
+      "destination": {
+        "service": "app"
+      }
+    },
+    {
+      "source": "/static(.*)",
+      "destination": {
+        "service": "app"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "frontend"
+      }
+    }
+  ]
+}

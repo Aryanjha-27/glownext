@@ -115,7 +115,7 @@ function buildQuery(params = {}) {
   const qs = search.toString();
   return qs ? `?${qs}` : "";
 }
-function successMessageFor(method, path) {
+function successMessageFor(method, path, body) {
   if (method === "GET") return null;
 
   const endpoint = path.split("?")[0];
@@ -124,10 +124,17 @@ function successMessageFor(method, path) {
   if (endpoint.endsWith("/auth/login/") || endpoint.endsWith("/auth/token/")) return "Welcome back!";
   if (endpoint.endsWith("/auth/register/") || endpoint.includes("/reviews/")) return null;
   if (endpoint.includes("/payments/")) return null;
+  if (endpoint.endsWith("/vendor/profile/")) {
+    const isVerifiedVendor = typeof FormData !== "undefined" &&
+      body instanceof FormData &&
+      body.get("verification_status") === "Verified";
+    return isVerifiedVendor
+      ? "Profile updated successfully."
+      : "Profile updated successfully. Sent to admin for verification.";
+  }
   if (endpoint.includes("/bookings/") && endpoint.includes("/cancel/")) return "Booking cancelled.";
   if (endpoint.includes("/bookings/") && endpoint.includes("/confirm-cash/")) return "Cash payment confirmed.";
   if (endpoint === "/bookings/" || endpoint.endsWith("/bookings/")) return "Booking request submitted.";
-  if (endpoint.endsWith("/vendor/profile/")) return "Verification request sent. An admin will review your store details and certificate.";
   if (endpoint.includes("/vendor/services/")) {
     return method === "DELETE" ? "Service deleted." : method === "POST" ? "Service created." : "Service updated.";
   }
@@ -166,7 +173,7 @@ async function request(path, options = {}) {
     throw apiError;
   }
   if (response.status === 204) {
-    const successMessage = successMessageFor(method, path);
+    const successMessage = successMessageFor(method, path, body);
     if (successMessage) dispatchNotification("success", successMessage);
     return void 0;
   }
@@ -218,7 +225,7 @@ async function request(path, options = {}) {
     }
     throw apiError;
   }
-  const successMessage = successMessageFor(method, path);
+  const successMessage = successMessageFor(method, path, body);
   if (successMessage) dispatchNotification("success", successMessage);
   return payload;
 }

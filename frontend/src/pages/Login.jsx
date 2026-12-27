@@ -30,7 +30,7 @@ export default function Login() {
       const userData = await login(email, password);
       if (userData?.is_staff || userData?.is_superuser) {
         await logout();
-        window.location.assign(`${API_SERVER_URL || "http://127.0.0.1:8000"}/admin/`);
+        window.location.assign(`${API_SERVER_URL}/admin/`);
         return;
       }
       const nextType = userData?.profile?.user_type ?? userData?.user_type ?? "Customer";

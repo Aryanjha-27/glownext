@@ -9,7 +9,7 @@ def jazzmin_analytics_index(request, extra_context=None):
         extra_context = {}
     try:
         from glownext.admin_analytics import get_jazzmin_dashboard_context
-        analytics = get_jazzmin_dashboard_context()["analytics"]
+        analytics = get_jazzmin_dashboard_context(request.user)["analytics"]
         extra_context.update({
             "analytics": analytics,
         })

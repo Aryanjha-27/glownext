@@ -19,6 +19,7 @@ function VendorBookingsContent() {
   const [declineTarget, setDeclineTarget] = useState(null);
   const [declineReason, setDeclineReason] = useState("No staff available");
   const [customDeclineReason, setCustomDeclineReason] = useState("");
+  const [expandedBooking, setExpandedBooking] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -109,7 +110,11 @@ function VendorBookingsContent() {
         <div className="mt-8 space-y-4">
           {bookings.map((booking) => {
             const service = booking.service;
+            const customer = booking.customer;
+            const customerProfile = customer?.profile;
             const actionKey = (action) => `${booking.bid}:${action}`;
+            const detailsId = `booking-details-${booking.bid}`;
+            const isExpanded = expandedBooking === booking.bid;
 
             return (
               <article key={booking.bid} className="gn-card border border-border p-6">
@@ -122,6 +127,15 @@ function VendorBookingsContent() {
                         booking.customer?.email}{" "}
                       · {formatDate(booking.scheduled_date)} · {booking.scheduled_time}
                     </p>
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-controls={detailsId}
+                      onClick={() => setExpandedBooking(isExpanded ? null : booking.bid)}
+                      className="mt-2 text-sm font-semibold text-primary hover:underline"
+                    >
+                      {isExpanded ? "Hide customer details" : "View customer details"}
+                    </button>
                     <p className="mt-1 text-sm text-muted-foreground">
                       {booking.service_type} visit · {formatPrice(booking.total)}
                     </p>
@@ -130,6 +144,60 @@ function VendorBookingsContent() {
                     {booking.booking_status}
                   </span>
                 </div>
+
+                {isExpanded ? (
+                  <section
+                    id={detailsId}
+                    aria-label="Customer booking details"
+                    className="mt-5 rounded-xl border border-border bg-muted/40 p-4"
+                  >
+                    <h3 className="font-semibold text-foreground">Customer details</h3>
+                    <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+                      <div>
+                        <dt className="text-muted-foreground">Name</dt>
+                        <dd className="font-medium text-foreground">
+                          {customerProfile?.full_name || customer?.username || "Not provided"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Email</dt>
+                        <dd className="font-medium text-foreground">
+                          {customer?.email || "Not provided"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Phone</dt>
+                        <dd className="font-medium text-foreground">
+                          {customerProfile?.mobile || "Not provided"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-muted-foreground">Service address</dt>
+                        <dd className="font-medium text-foreground">
+                          {booking.address ||
+                            (booking.service_type === "Store"
+                              ? "At the studio"
+                              : "Not provided")}
+                        </dd>
+                      </div>
+                      {customerProfile?.address &&
+                      customerProfile.address !== booking.address ? (
+                        <div>
+                          <dt className="text-muted-foreground">Profile address</dt>
+                          <dd className="font-medium text-foreground">
+                            {customerProfile.address}
+                          </dd>
+                        </div>
+                      ) : null}
+                    </dl>
+                    {booking.note ? (
+                      <p className="mt-3 border-t border-border pt-3 text-sm">
+                        <span className="text-muted-foreground">Customer note: </span>
+                        <span className="text-foreground">{booking.note}</span>
+                      </p>
+                    ) : null}
+                  </section>
+                ) : null}
 
                 {declineTarget?.bid === booking.bid ? (
                   <div className="mt-5 space-y-3 rounded-xl border border-orange-200 bg-orange-50 p-4">

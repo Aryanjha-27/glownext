@@ -1,5 +1,5 @@
-import { Navigate, Routes, Route, useLocation } from "react-router-dom";
-import { useEffect, useLayoutEffect } from "react";
+import { Navigate, Routes, Route, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { API_SERVER_URL } from "@/api/apiClient";
 import { Providers } from "@/components/Providers";
@@ -47,22 +47,32 @@ export default function App() {
 function AppContent() {
   const { user, userType, loading, logout } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
+  const handledAdminLogout = useRef(false);
   const vendorPath = location.pathname === "/vendor" || location.pathname.startsWith("/vendor/");
   const authPath = location.pathname === "/login" || location.pathname === "/register";
   const isAdmin = Boolean(user?.is_staff || user?.is_superuser);
+  const isAdminLogout = new URLSearchParams(location.search).get("admin_logout") === "1";
 
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
   }, [location.pathname]);
 
   useEffect(() => {
-    if (!loading && isAdmin) {
+    if (isAdminLogout && !handledAdminLogout.current) {
+      handledAdminLogout.current = true;
+      void logout({ server: false });
+      navigate("/", { replace: true });
+      return;
+    }
+
+    if (!loading && isAdmin && !authPath && !handledAdminLogout.current) {
       void (async () => {
         await logout();
-        window.location.assign(`${API_SERVER_URL || "http://127.0.0.1:8000"}/admin/`);
+        window.location.assign(`${API_SERVER_URL}/admin/`);
       })();
     }
-  }, [isAdmin, loading, logout]);
+  }, [authPath, isAdmin, isAdminLogout, loading, logout, navigate]);
 
   if (isAdmin) return null;
 

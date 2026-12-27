@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 from pathlib import Path
 import os
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from environs import Env
 env = Env()
@@ -24,9 +25,22 @@ KHALTI_RETURN_URL = env.str(
     "KHALTI_RETURN_URL",
     "http://127.0.0.1:8000/api/payments/khalti/callback/",
 )
+DEBUG = env.bool("DEBUG", False)
 WEBSITE_URL = env.str("WEBSITE_URL", "http://localhost:8000")
-FRONTEND_URL = env.str("FRONTEND_URL", "http://localhost:5173")
-LOGOUT_REDIRECT_URL = FRONTEND_URL
+FRONTEND_URL = env.str(
+    "FRONTEND_URL",
+    "http://localhost:5173" if DEBUG else "/",
+)
+frontend_parts = urlsplit(FRONTEND_URL)
+FRONTEND_ORIGIN = (
+    f"{frontend_parts.scheme}://{frontend_parts.netloc}"
+    if frontend_parts.scheme and frontend_parts.netloc
+    else None
+)
+LOGOUT_REDIRECT_URL = env.str(
+    "LOGOUT_REDIRECT_URL",
+    f"{FRONTEND_URL.rstrip('/')}/?admin_logout=1" if DEBUG else "/?admin_logout=1",
+)
 
 PLATFORM_COMMISSION_PERCENT = env.int("PLATFORM_COMMISSION_PERCENT", 10)
 
@@ -35,8 +49,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 SECRET_KEY = env.str("DJANGO_SECRET_KEY")
-
-DEBUG = env.bool("DEBUG", False)
 
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1", "testserver"])
 
@@ -146,8 +158,10 @@ CORS_ALLOW_CREDENTIALS = True
 
 CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
-    default=[]
+    default=[],
 )
+if FRONTEND_ORIGIN and FRONTEND_ORIGIN not in CSRF_TRUSTED_ORIGINS:
+    CSRF_TRUSTED_ORIGINS.append(FRONTEND_ORIGIN)
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "api.authentication.LogoutAwareJWTAuthentication",
