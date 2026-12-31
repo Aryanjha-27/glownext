@@ -1,3 +1,4 @@
+
 import json
 import math
 import uuid
@@ -55,10 +56,12 @@ from .serializers import (
     PayoutSerializer,
 )
 
+# Biggest allowed size for images and documents.
 MAX_IMAGE_UPLOAD_SIZE = 10 * 1024 * 1024
 MAX_DOCUMENT_UPLOAD_SIZE = 10 * 1024 * 1024
 
 
+# Only approved admins can change category images.
 class IsCategoryImageAdmin(BasePermission):
     def has_permission(self, request, view):
         user = request.user
@@ -84,6 +87,7 @@ VENDOR_OPERATING_DAYS = (
 )
 
 
+# Reads a time or gives no value if it is empty or wrong.
 def parse_optional_time(value):
     if value is None or value == "":
         return None
@@ -94,6 +98,7 @@ def parse_optional_time(value):
     return parse_time(value)
 
 
+# Reads the vendor's working days and puts them in the right order.
 def parse_operating_days(value):
     if isinstance(value, str):
         try:
@@ -109,6 +114,7 @@ def parse_operating_days(value):
     return [day for day in VENDOR_OPERATING_DAYS if day in value]
 
 
+# Checks that the image is not too big and has the right file type.
 def validate_image_upload(upload, field_name):
     if upload is None:
         return
@@ -130,6 +136,7 @@ def validate_image_upload(upload, field_name):
         upload.seek(0)
 
 
+# Checks that the vendor document is a PDF or an allowed image.
 def validate_vendor_document_upload(upload):
     if upload is None:
         return
@@ -147,11 +154,13 @@ def validate_vendor_document_upload(upload):
     validate_image_upload(upload, "document")
 
 
+# Makes the data sent back for the user and profile.
 def user_payload(user):
     ProfileModel.objects.get_or_create(user=user)
     return UserSerializer(user).data
 
 
+# Creates login tokens and adds the user details.
 def jwt_payload(user):
     refresh = RefreshToken.for_user(user)
     invalidated_at = getattr(user, "jwt_invalidated_at", None)
@@ -171,9 +180,11 @@ def jwt_payload(user):
     }
 
 
+# Registration: creates a customer or vendor account.
 class RegisterAPI(APIView):
     permission_classes = [AllowAny]
 
+    # Creates the account and starts the user's profile.
     def post(self, request):
         data = request.data
         email = (data.get("email") or "").strip().lower()
@@ -221,8 +232,10 @@ class RegisterAPI(APIView):
         return Response(jwt_payload(user), status=status.HTTP_201_CREATED)
 
 
+# Login: checks the user's details and gives login tokens.
 class LoginAPI(APIView):
     permission_classes = [AllowAny]
+    # Checks the email and password, then logs the user in.
     def post(self, request):
         email = (request.data.get("email") or "").strip().lower()
         password = request.data.get("password") or ""
@@ -236,16 +249,20 @@ class LoginAPI(APIView):
         return Response(jwt_payload(user))
 
 
+# Shows the user who is currently logged in.
 class CurrentUserAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Gets the profile of the logged-in user.
     def get(self, request):
         return Response(user_payload(request.user))
 
 
+# Profile: changes the user's personal details and picture.
 class ProfileAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Changes only the profile fields that were sent.
     def patch(self, request):
         image = request.FILES.get("image")
         validate_image_upload(image, "image")
@@ -259,9 +276,11 @@ class ProfileAPI(APIView):
         return Response(user_payload(request.user))
 
 
+# Logout: stops old login tokens from working.
 class LogoutAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Marks the user as logged out and stops the refresh token.
     def post(self, request):
         request.user.jwt_invalidated_at = timezone.now()
         request.user.save(update_fields=["jwt_invalidated_at"])
@@ -274,7 +293,9 @@ class LogoutAPI(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+# Category: shows categories and lets vendors add them.
 class CategoriesAPI(APIView):
+    # Shows all category names and their pictures.
     def get(self, request):
         category_records = Category.objects.all().order_by("title")
         category_images = {}
@@ -307,6 +328,7 @@ class CategoriesAPI(APIView):
             for title in category_names
         ])
 
+    # Adds a category after checking that it is allowed.
     def post(self, request):
         if not request.user.is_authenticated:
             return Response({"detail": "Authentication required."}, status=status.HTTP_401_UNAUTHORIZED)
@@ -342,9 +364,11 @@ class CategoriesAPI(APIView):
         }, status=status.HTTP_201_CREATED)
 
 
+# Checks admin access and handles category image errors.
 class CategoryImageAdminAPIView(APIView):
     permission_classes = [IsCategoryImageAdmin]
 
+    # Shows a clear message when an admin is not allowed.
     def permission_denied(self, request, message=None, code=None):
         raise PermissionDenied(
             detail=message or "Administrator access is required.",
@@ -352,13 +376,17 @@ class CategoryImageAdminAPIView(APIView):
         )
 
 
+# Admin: adds or changes a category picture.
 class AdminCategoryImageAPI(CategoryImageAdminAPIView):
+    # Replaces the whole category picture.
     def put(self, request, pk):
         return self.update_image(request, pk)
 
+    # Changes part of the category picture request.
     def patch(self, request, pk):
         return self.update_image(request, pk)
 
+    # Checks and saves the new category picture.
     def update_image(self, request, pk):
         category = get_object_or_404(Category, pk=pk)
         image = request.FILES.get("image")
@@ -378,7 +406,9 @@ class AdminCategoryImageAPI(CategoryImageAdminAPIView):
         })
 
 
+# Admin: brings back the first category picture.
 class AdminCategoryImageRestoreAPI(CategoryImageAdminAPIView):
+    # Changes the picture back to the original one.
     def post(self, request, pk):
         category = get_object_or_404(Category, pk=pk)
         try:
@@ -396,6 +426,7 @@ class AdminCategoryImageRestoreAPI(CategoryImageAdminAPIView):
         })
 
 
+# Shows only services from the selected category.
 def category_filter_queryset(queryset, request):
     category_value = request.query_params.get("category")
     if not category_value:
@@ -403,6 +434,7 @@ def category_filter_queryset(queryset, request):
     return queryset.filter(category__iexact=category_value.replace("-", " "))
 
 
+# Uses an existing category or adds a new category name.
 def persist_service_category(category):
     if not isinstance(category, str):
         return ""
@@ -421,7 +453,9 @@ def persist_service_category(category):
     return category_record.title
 
 
+# Public services: shows and filters the service list.
 class ServicesAPI(APIView):
+    # Shows published services from approved vendors.
     def get(self, request):
         services = Service.objects.filter(
             status="Published",
@@ -467,12 +501,14 @@ class ServicesAPI(APIView):
         return Response(serializer.data)
 
 
+# Finds the vendor account for the logged-in user.
 def current_vendor(request):
     if not request.user.is_authenticated:
         return None
     return get_object_or_404(VendorModel, user=request.user)
 
 
+# Gives the vendor account or a not-found message.
 def require_vendor(request):
     vendor = current_vendor(request)
     if vendor is None:
@@ -480,6 +516,7 @@ def require_vendor(request):
     return vendor, None
 
 
+# Gives the customer account or a not-allowed message.
 def require_customer(request):
     if not request.user.is_authenticated:
         return None, Response({"detail": "Authentication required."}, status=status.HTTP_401_UNAUTHORIZED)
@@ -488,10 +525,12 @@ def require_customer(request):
     return request.user, None
 
 
+# Shows bookings paid online or by cash on service.
 def visible_bookings(queryset):
     return queryset.filter(Q(payment_method="COD") | Q(payment_status="Paid"))
 
 
+# Adds, changes, removes, and arranges service photos.
 def save_service_photos(service, request):
     files = request.FILES.getlist("photos")
     manifest_value = request.data.get("photo_manifest")
@@ -502,6 +541,7 @@ def save_service_photos(service, request):
     existing_images = list(service.images.all())
     old_file_names = set()
 
+    # Removes old files after the database changes are saved.
     def schedule_file_cleanup(file_names):
         names = tuple(name for name in file_names if name)
         if not names:
@@ -670,9 +710,11 @@ def save_service_photos(service, request):
     schedule_file_cleanup(old_file_names)
 
 
+# Vendor services: adds and changes the vendor's services.
 class VendorServicesAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows services that belong to the logged-in vendor.
     def get(self, request):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -680,6 +722,7 @@ class VendorServicesAPI(APIView):
         services = Service.objects.filter(vendor=vendor).prefetch_related("images").order_by("-date")
         return Response(ServiceSerializer(services, many=True).data)
 
+    # Adds a new service as a draft or as published.
     def post(self, request):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -719,6 +762,7 @@ class VendorServicesAPI(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(ServiceSerializer(service).data, status=status.HTTP_201_CREATED)
 
+    # Changes an existing service.
     def patch(self, request, sid):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -748,6 +792,7 @@ class VendorServicesAPI(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(ServiceSerializer(service).data)
 
+    # Removes a service owned by the vendor.
     def delete(self, request, sid):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -757,9 +802,11 @@ class VendorServicesAPI(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+# Vendor bookings: shows bookings and handles vendor actions.
 class VendorBookingsAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows bookings for the logged-in vendor.
     def get(self, request):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -772,6 +819,7 @@ class VendorBookingsAPI(APIView):
             bookings = bookings.filter(booking_status=booking_status)
         return Response(BookingSerializer(bookings, many=True).data)
 
+    # Accepts, rejects, or finishes a vendor booking.
     def post(self, request, bid, action):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -849,9 +897,11 @@ class VendorBookingsAPI(APIView):
         return Response(BookingSerializer(booking).data)
 
 
+# Cash payment: lets a customer confirm cash was paid.
 class CashPaymentConfirmationAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Saves the cash payment and tells the customer and vendor.
     def post(self, request, bid):
         booking = get_object_or_404(
             Booking.objects.select_related("service__vendor"),
@@ -908,9 +958,11 @@ class CashPaymentConfirmationAPI(APIView):
         return Response(BookingSerializer(booking).data)
 
 
+# Vendor dashboard: shows services, bookings, money, and ratings.
 class VendorDashboardAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Makes the dashboard numbers for the logged-in vendor.
     def get(self, request):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -955,6 +1007,7 @@ class VendorDashboardAPI(APIView):
         })
 
 
+# Finds the vendor's earnings, fees, payouts, and balance.
 def get_vendor_finance_stats(vendor_obj):
     eligible_bookings = Booking.objects.filter(
         service__vendor=vendor_obj,
@@ -1028,9 +1081,11 @@ def get_vendor_finance_stats(vendor_obj):
         "vendor_earnings": net_earnings,
     }
 
+# Vendor payouts: shows and requests money payouts.
 class VendorPayoutsAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows all payouts or one payout record.
     def get(self, request, pk=None):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -1049,6 +1104,7 @@ class VendorPayoutsAPI(APIView):
         serializer = PayoutSerializer(payouts, many=True)
         return Response(serializer.data)
 
+    # Checks the amount and asks for a vendor payout.
     def post(self, request, pk=None):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -1107,9 +1163,11 @@ class VendorPayoutsAPI(APIView):
         return Response(PayoutSerializer(payout).data, status=status.HTTP_201_CREATED)
 
 
+# Vendor earnings: shows income and old payouts.
 class VendorEarningsAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Makes the vendor's earnings summary.
     def get(self, request):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -1136,9 +1194,11 @@ class VendorEarningsAPI(APIView):
         })
 
 
+# Commission: records cash fee payments inside the system.
 class VendorCommissionPaymentAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Checks and saves the fee payment reference.
     def post(self, request):
         vendor, error = require_vendor(request)
         if error is not None:
@@ -1243,13 +1303,16 @@ class VendorCommissionPaymentAPI(APIView):
         )
 
 
+# Vendor profile: shows and changes vendor details.
 class VendorProfileAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Gets the profile of the logged-in vendor.
     def get(self, request):
         vendor = current_vendor(request)
         return Response(VendorSerializer(vendor).data)
 
+    # Changes vendor details, working hours, and documents.
     def patch(self, request):
         vendor = current_vendor(request)
         was_verified = vendor.verification_status == "Verified"
@@ -1357,7 +1420,9 @@ class VendorProfileAPI(APIView):
         return Response(VendorSerializer(vendor).data)
 
 
+# Public service details.
 class ServiceDetailAPI(APIView):
+    # Shows one published service from an approved vendor.
     def get(self, request, slug):
         service = get_object_or_404(
             Service.objects.prefetch_related("images"),
@@ -1369,32 +1434,40 @@ class ServiceDetailAPI(APIView):
         return Response(serializer.data)
 
 
+# Public vendor list.
 class VendorsAPI(APIView):
+    # Shows approved vendors.
     def get(self, request):
         vendors = VendorModel.objects.filter(verification_status="Verified").order_by("store_name")
         serializer = PublicVendorSerializer(vendors, many=True)
         return Response(serializer.data)
 
 
+# Admin vendor review.
 class PendingVendorsAPI(APIView):
     permission_classes = [IsAdminUser]
 
+    # Shows vendors waiting for approval or rejected.
     def get(self, request):
         vendors = VendorModel.objects.exclude(verification_status="Verified").order_by("-date")
         serializer = VendorSerializer(vendors, many=True)
         return Response(serializer.data)
 
 
+# Public vendor details.
 class VendorDetailAPI(APIView):
+    # Shows one approved vendor's profile.
     def get(self, request, slug):
         vendor = get_object_or_404(VendorModel, slug=slug, verification_status="Verified")
         serializer = PublicVendorDetailSerializer(vendor)
         return Response(serializer.data)
 
 
+# Admin approval: approves or rejects vendor profiles.
 class VendorVerificationAPI(APIView):
     permission_classes = [IsAdminUser]
 
+    # Saves the vendor approval or rejection.
     def post(self, request, pk):
         vendor = get_object_or_404(VendorModel, id=pk)
         action = (request.data.get("action") or "verify").lower()
@@ -1428,6 +1501,7 @@ class VendorVerificationAPI(APIView):
         })
 
 
+# Makes and checks the customer's booking details.
 def create_customer_booking(customer, data):
     payload = data.copy()
     payload["customer_id"] = customer.pk
@@ -1455,6 +1529,7 @@ def create_customer_booking(customer, data):
     return booking, None
 
 
+# Removes an unpaid booking and its messages if payment fails.
 def discard_unpaid_booking(booking):
     with transaction.atomic():
         booking = Booking.objects.select_for_update().filter(pk=booking.pk).exclude(payment_status="Paid").first()
@@ -1463,7 +1538,9 @@ def discard_unpaid_booking(booking):
             booking.delete()
 
 
+# Customer bookings: adds, shows, and cancels bookings.
 class BookingsAPI(APIView):
+    # Shows the customer's bookings or stops an invalid detail request.
     def get(self, request, bid=None):
         customer, error = require_customer(request)
         if error is not None:
@@ -1479,6 +1556,7 @@ class BookingsAPI(APIView):
         serializer = BookingSerializer(bookings, many=True)
         return Response(serializer.data)
 
+    # Adds a cash booking or cancels an existing one.
     def post(self, request, bid=None):
         customer, error = require_customer(request)
         if error is not None:
@@ -1530,13 +1608,16 @@ class BookingsAPI(APIView):
         return Response(BookingSerializer(booking).data, status=status.HTTP_201_CREATED)
 
 
+# Service reviews: shows and adds booking reviews.
 class ReviewsAPI(APIView):
+    # Shows active reviews for one service.
     def get(self, request, slug):
         service = get_object_or_404(Service.objects.filter(Q(slug=slug) | Q(sid=slug)).distinct())
         reviews = service.reviews.filter(active=True).select_related("user", "service").prefetch_related("service__images")
         serializer = ServiceReviewSerializer(reviews, many=True)
         return Response(serializer.data)
 
+    # Adds a review only for a finished booking that has no review.
     def post(self, request, slug):
         if not request.user.is_authenticated:
             return Response({"detail": "Authentication required."}, status=status.HTTP_401_UNAUTHORIZED)
@@ -1562,14 +1643,17 @@ class ReviewsAPI(APIView):
         return Response(ServiceReviewSerializer(review).data, status=status.HTTP_201_CREATED)
 
 
+# Customer review history.
 class MyReviewsAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows reviews written by the logged-in customer.
     def get(self, request):
         reviews = ServiceReview.objects.filter(user=request.user).select_related("user", "service").order_by("-date")
         return Response(ServiceReviewSerializer(reviews, many=True).data)
 
 
+# Makes a message for a valid user.
 def create_user_notification(user, message, notification_type="General", booking=None):
     if user is None:
         return None
@@ -1583,6 +1667,7 @@ def create_user_notification(user, message, notification_type="General", booking
     )
 
 
+# Tells admins once that a vendor needs approval.
 def notify_admins_vendor_profile_requires_verification(vendor):
     message_prefix = f"Vendor verification required for vendor ID {vendor.pk}:"
     message = (
@@ -1600,6 +1685,7 @@ def notify_admins_vendor_profile_requires_verification(vendor):
             create_user_notification(admin_user, message)
 
 
+# Makes a booking message and may add a vendor message type.
 def create_booking_notification(user, booking, message, *, notification_type="Booking", vendor_type=None):
     if booking is None:
         return None
@@ -1615,9 +1701,11 @@ def create_booking_notification(user, booking, message, *, notification_type="Bo
     return notification
 
 
+# Notifications: shows messages and marks them as read.
 class NotificationsAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows messages for the logged-in user.
     def get(self, request):
         notifications = Notification.objects.filter(user=request.user).order_by("-created_at")
         payload = [
@@ -1633,6 +1721,7 @@ class NotificationsAPI(APIView):
         ]
         return Response(payload)
 
+    # Marks a message or a chosen message as read.
     def patch(self, request, pk=None):
         if pk is None:
             pk = request.data.get("id")
@@ -1649,29 +1738,35 @@ class NotificationsAPI(APIView):
         })
 
 
+# Customer address: shows and changes address details.
 class CustomerAddressAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows the customer's saved address.
     def get(self, request):
         profile, _ = ProfileModel.objects.get_or_create(user=request.user)
         return Response([self.as_address(profile)])
 
+    # Adds or changes the customer's address.
     def post(self, request):
         profile, _ = ProfileModel.objects.get_or_create(user=request.user)
         self.update_profile(profile, request.data)
         return Response(self.as_address(profile), status=status.HTTP_201_CREATED)
 
+    # Changes the customer's address record.
     def patch(self, request, pk):
         profile = get_object_or_404(ProfileModel, pk=pk, user=request.user)
         self.update_profile(profile, request.data)
         return Response(self.as_address(profile))
 
+    # Removes the customer's address.
     def delete(self, request, pk):
         profile = get_object_or_404(ProfileModel, pk=pk, user=request.user)
         profile.address = ""
         profile.save(update_fields=["address"])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    # Changes the allowed address fields.
     @staticmethod
     def update_profile(profile, data):
         for field in ("full_name", "mobile", "address"):
@@ -1679,6 +1774,7 @@ class CustomerAddressAPI(APIView):
                 setattr(profile, field, data[field])
         profile.save(update_fields=["full_name", "mobile", "address"])
 
+    # Formats the address data for the response.
     @staticmethod
     def as_address(profile):
         return {
@@ -1692,9 +1788,11 @@ class CustomerAddressAPI(APIView):
         }
 
 
+# Admin dashboard: gives a quick view of the whole website.
 class AdminDashboardAPI(APIView):
     permission_classes = [IsAdminUser]
 
+    # Makes the website totals and chart data.
     def get(self, request):
         total_services = Service.objects.count()
         total_vendors = VendorModel.objects.count()
@@ -1742,9 +1840,11 @@ class AdminDashboardAPI(APIView):
         })
 
 
+# Starts a Khalti payment.
 class KhaltiInitiateAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Makes a booking and opens Khalti payment.
     def post(self, request):
         customer, error = require_customer(request)
         if error is not None:
@@ -1851,7 +1951,9 @@ class KhaltiInitiateAPI(APIView):
         })
 
 
+# Khalti return: checks payment status and changes the booking.
 class KhaltiCallbackAPI(APIView):
+    # Makes the website link for payment success or failure.
     @staticmethod
     def frontend_redirect(success, purchase_order_id=""):
         frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
@@ -1860,6 +1962,7 @@ class KhaltiCallbackAPI(APIView):
         target = f"{frontend_url}{route}"
         return redirect(f"{target}?{query}" if query else target)
 
+    # Checks Khalti and handles paid, canceled, or refunded payments.
     def get(self, request):
         pidx = request.GET.get("pidx")
         purchase_order_id = request.GET.get("purchase_order_id", "")
@@ -1986,9 +2089,11 @@ class KhaltiCallbackAPI(APIView):
         return self.frontend_redirect(False, purchase_order_id or data.get("purchase_order_id", ""))
 
 
+# Customer disputes: shows and adds disputes.
 class CustomerDisputeListCreateAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows the customer's disputes and can filter them by status.
     def get(self, request):
         disputes = (
             Dispute.objects.filter(customer=request.user)
@@ -2007,6 +2112,7 @@ class CustomerDisputeListCreateAPI(APIView):
         serializer = DisputeSerializer(disputes, many=True, context={"request": request})
         return Response(serializer.data)
 
+    # Checks the details and adds a dispute for a customer booking.
     def post(self, request):
         booking_val = request.data.get("booking_id") or request.data.get("booking")
         if not booking_val:
@@ -2088,6 +2194,7 @@ class CustomerDisputeListCreateAPI(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
+# Finds a dispute using its database number or public ID.
 def get_dispute_by_lookup(lookup, **filters):
     if str(lookup).isdigit():
         d = Dispute.objects.filter(id=int(lookup), **filters).first()
@@ -2099,9 +2206,11 @@ def get_dispute_by_lookup(lookup, **filters):
     return None
 
 
+# Customer dispute details.
 class CustomerDisputeDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows one dispute that belongs to the customer.
     def get(self, request, pk):
         dispute = get_dispute_by_lookup(pk, customer=request.user)
         if not dispute:
@@ -2110,9 +2219,11 @@ class CustomerDisputeDetailAPI(APIView):
         return Response(serializer.data)
 
 
+# Vendor dispute list.
 class VendorDisputeListAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows disputes assigned to the logged-in vendor.
     def get(self, request):
         vendor = current_vendor(request)
         if not vendor:
@@ -2135,9 +2246,11 @@ class VendorDisputeListAPI(APIView):
         return Response(serializer.data)
 
 
+# Vendor dispute details.
 class VendorDisputeDetailAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Shows one dispute assigned to the vendor.
     def get(self, request, pk):
         vendor = current_vendor(request)
         if not vendor:
@@ -2149,9 +2262,11 @@ class VendorDisputeDetailAPI(APIView):
         return Response(serializer.data)
 
 
+# Vendor dispute response.
 class VendorDisputeResponseAPI(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Sends the vendor's answer and marks the dispute for review.
     def post(self, request, pk):
         vendor = current_vendor(request)
         if not vendor:
@@ -2190,9 +2305,11 @@ class VendorDisputeResponseAPI(APIView):
         return Response(serializer.data)
 
 
+# Admin reports: shows bookings, money, vendors, and disputes.
 class AdminAnalyticsAPI(APIView):
     permission_classes = [IsAdminUser]
 
+    # Makes the report for the last 30 days.
     def get(self, request):
         today = timezone.localdate()
         thirty_days_ago = today - timedelta(days=30)
@@ -2266,9 +2383,11 @@ class AdminAnalyticsAPI(APIView):
         })
 
 
+# Admin dispute list.
 class AdminDisputeListAPI(APIView):
     permission_classes = [IsAdminUser]
 
+    # Shows all disputes and can filter them by status or vendor.
     def get(self, request):
         disputes = (
             Dispute.objects.all()
@@ -2304,9 +2423,11 @@ class AdminDisputeListAPI(APIView):
         return Response(serializer.data)
 
 
+# Admin dispute details and final decision.
 class AdminDisputeDetailAPI(APIView):
     permission_classes = [IsAdminUser]
 
+    # Shows a dispute and the records linked to it.
     def get(self, request, pk):
         dispute = get_object_or_404(
             Dispute.objects.select_related(
@@ -2317,6 +2438,7 @@ class AdminDisputeDetailAPI(APIView):
         serializer = DisputeSerializer(dispute, context={"request": request})
         return Response(serializer.data)
 
+    # Changes the dispute status and adds the admin's decision.
     def patch(self, request, pk):
         dispute = get_object_or_404(Dispute, pk=pk)
         old_status = dispute.status
